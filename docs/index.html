@@ -159,14 +159,31 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
         <li><b>3</b><span>自動でつながります。送信・受信はどちらからでもOK</span></li>
       </ol>
     </div>
-    <details class="card">
-      <summary>詳細設定</summary>
-      <label class="opt"><span class="t">インターネットを使わない<small>同じWi-Fi・テザリング専用にします。オフ（標準）のときは、つながりやすくするため、外部のSTUNサーバーに自分のアドレスを一度だけ問い合わせます。ファイルはどちらでも端末どうしで直接送ります</small></span><input type="checkbox" id="o-nonet"></label>
+    <details class="card" id="turn-settings">
+      <summary>詳細設定・学校Wi-Fi向け中継</summary>
+      <label class="opt"><span class="t">インターネットを使わない<small>同じWi-Fi・テザリング専用にします。オフ（標準）のときは、つながりやすくするため、外部のSTUNサーバーに自分のアドレスを一度だけ問い合わせます。中継を設定しない場合、ファイルは端末どうしで直接送ります</small></span><input type="checkbox" id="o-nonet"></label>
+      <div class="opt" style="display:block">
+        <div class="t"><b>許可済みTURN中継（任意）</b><small>学校の管理者が許可した中継サーバーを両端末で設定し、アプリ内でQRを読み取ってください。設定があれば直接通信と中継を候補にします。TURN/TLSの443番ポートにも対応しますが、学校のネットワークで許可されている場合に限ります。認証情報は画面を閉じると失われます。</small></div>
+        <div class="stack" style="margin-top:8px">
+          <label>TURN URL<input id="o-turn-url" class="txtin" style="width:100%" placeholder="turns:turn.example.org:443?transport=tcp" autocomplete="off" spellcheck="false"></label>
+          <label>ユーザー名<input id="o-turn-user" class="txtin" style="width:100%" autocomplete="off" spellcheck="false"></label>
+          <label>パスワード<input id="o-turn-pass" class="txtin" style="width:100%" type="password" autocomplete="off"></label>
+        </div>
+      </div>
+      <label class="opt"><span class="t">中継のみ（診断用）<small>直接通信を使わず、中継の接続確認を行います。インターネットを使わない設定が優先されます。</small></span><input type="checkbox" id="o-turn-only"></label>
       <label class="opt"><span class="t">並列接続数<small>「自動」なら、大きな転送の最初の数秒で一番速い本数を測って、相手ごとに覚えます</small></span>
         <select id="o-lanes"><option value="0" selected>自動</option><option value="1">1本</option><option value="2">2本</option><option value="4">4本</option></select></label>
       <label class="opt"><span class="t">この端末の名前<small>相手の画面の「つないだことのある端末」に出る名前です</small></span><input id="o-name" maxlength="40" class="txtin"></label>
       <label class="opt"><span class="t">つないだ端末を記憶する<small>次回から名前を押すだけでつながります。合鍵はこの端末の中にだけ保存されます</small></span><input type="checkbox" id="o-remember" checked></label>
       <div class="opt"><span class="t"><span id="st-usage">受信データの一時保存：確認中…</span><small>途中で切れたファイルを続きから受け取るために保存しています</small></span><button class="sec sm hidden" id="b-clear">削除</button></div>
+    </details>
+    <details class="card">
+      <summary>接続できないとき：クラウド共有リンクのQR</summary>
+      <p class="t">学校が許可しているDriveなどにファイルを置き、対象の相手だけにアクセス権を付けた共有リンクを貼り付けます。QRDropからファイルをアップロードする機能ではありません。</p>
+      <input id="o-cloud-url" type="url" class="txtin" style="width:100%" placeholder="https://..." autocomplete="off" spellcheck="false">
+      <button class="sec" id="b-cloud-qr" style="margin-top:8px">共有リンクのQRを作る</button>
+      <div id="cloud-qr" style="width:min(100%,280px);margin:auto"></div>
+      <p class="status" id="cloud-status" role="status"></p>
     </details>
     <p class="info hidden" id="i-core"></p>
     <p class="err hidden" id="e-core"></p>
@@ -214,7 +231,7 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
   <section id="v-conn" class="hidden">
     <div class="card conn">
       <span class="dot"></span>
-      <div class="t"><b id="peer-name">接続中</b><small>相手と同じ数字なら安全</small><small id="lanes"></small></div>
+      <div class="t"><b id="peer-name">接続中</b><p class="status" id="connection-route" role="status"></p><small>相手と同じ数字なら安全</small><small id="lanes"></small></div>
       <div class="code" id="safety"></div>
     </div>
     <div class="card hidden resume" id="c-resume">

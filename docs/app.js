@@ -1,4 +1,5 @@
-import init, { pack_sdp, unpack_sdp, packed_kind, safety_code, qr_svg, qr_decode_rgba, Hasher } from './pkg/qrdrop_core.js';
+import { packWithRelay, unpackWithRelay, kindWithRelay } from './ice.js';
+import init, { pack_sdp as packLegacy, unpack_sdp as unpackLegacy, packed_kind as kindLegacy, safety_code, qr_svg, qr_decode_rgba, Hasher } from './pkg/qrdrop_core.js';
 import { initStore, canResume, probe, openSink, fileId, usage, clearAll, closeAll, freeSpace } from './store.js';
 import { listPeers, savePeer, deletePeer, touchPeer, myId, myName, setMyName, newPairKey, peerRecord, seal, unseal, b64u, unb64u } from './peers.js';
 
@@ -18,6 +19,9 @@ const HDR = 16;                   // chunk header: u32 batch id + u32 file index
 let LANES = 4;                    // parallel connections opened (1 = main only)
 let ACTIVE = 0;                   // lanes actually used for data (0 = all); tuned automatically per device pair
 const noNet = () => $('o-nonet').checked || !navigator.onLine;
+const pack_sdp = (sdp, offer) => packWithRelay(sdp, offer, packLegacy);
+const unpack_sdp = code => unpackWithRelay(code, unpackLegacy);
+const packed_kind = code => kindWithRelay(code, kindLegacy);
 
 let pc = null, dc = null, role = null, myCode = '';
 let lanes = [];                   // open data channels used for file data (main + extra)
@@ -39,15 +43,44 @@ function fmt(n) {
   return n.toFixed(n < 10 ? 1 : 0) + ' ' + u[i];
 }
 function esc(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
-// STUN only tells each device its public address (helps iPhone↔Android and Wi-Fi↔mobile data); file data stays direct.
-const iceServers = () => (noNet() ? [] : [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }]);
+// Only use a TURN server explicitly approved and configured by the user. Never publish credentials.
+function turnServer() {
+  if (noNet()) return null;
+  const urls = $('o-turn-url').value.trim(), username = $('o-turn-user').value.trim(), credential = $('o-turn-pass').value;
+  if (!urls && !username && !credential && !$('o-turn-only').checked) return null;
+  if (!/^turns?:[^\s/?#]+(?::\d+)?(?:\?transport=tcp)?$/i.test(urls) || !username || !credential)
+    throw new Error('中継設定を確認してください。管理者から指定されたTURN URL・ユーザー名・パスワードが必要です。');
+  return { urls, username, credential };
+}
+function rtcConfig() {
+  const turn = turnServer();
+  if (noNet()) return { iceServers: [] };
+  const iceServers = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+  if (turn) iceServers.push(turn);
+  return { iceServers, iceTransportPolicy: turn && $('o-turn-only').checked ? 'relay' : 'all' };
+}
+const connectionAdvice = () => '接続できませんでした。端末間通信が制限されている場合は、詳細設定の許可済みTURN中継、またはクラウド共有リンクのQRを利用してください。';
+function connectionTimeout(p) {
+  setTimeout(() => { if (pc === p && dc?.readyState !== 'open' && p.remoteDescription) fail(connectionAdvice()); }, 40000);
+}
+async function showRoute(p) {
+  try {
+    const stats = await p.getStats();
+    if (p !== pc) return;
+    const transport = [...stats.values()].find(s => s.type === 'transport' && s.selectedCandidatePairId);
+    const pair = transport ? stats.get(transport.selectedCandidatePairId) : [...stats.values()].find(s => s.type === 'candidate-pair' && s.state === 'succeeded' && s.nominated);
+    const local = pair && stats.get(pair.localCandidateId), remote = pair && stats.get(pair.remoteCandidateId);
+    $('connection-route').textContent = local && remote ? (local.candidateType === 'relay' || remote.candidateType === 'relay' ? '中継通信（TURN）' : '直接通信（P2P）') : '通信経路：判定できません';
+    if (local?.candidateType === 'relay' || remote?.candidateType === 'relay') LANES = 1;
+  } catch {}
+}
 
 // ------------------------------------------------------------------ WebRTC setup
 function newPC() {
-  const p = new RTCPeerConnection({ iceServers: iceServers() });
+  const p = new RTCPeerConnection(rtcConfig());
   p.onconnectionstatechange = () => {
     const s = p.connectionState;
-    if (s === 'failed') fail(noNet() ? '接続できませんでした。2台が同じWi-Fi（またはテザリング）につながっているか確認してください。' : '接続できませんでした。2台を同じWi-Fiにつなぐか、片方のテザリングにもう片方をつないで試してください。');
+    if (s === 'failed' && p === pc) fail(connectionAdvice());
     if (s === 'disconnected' || s === 'closed') { if (!$('v-conn').classList.contains('hidden')) setTimeout(() => { if (p === pc && p.connectionState !== 'connected') reset('切断されました。受信済みの部分は保存されているので、もう一度つなぐと続きから送れます。', true); }, 3000); }
   };
   return p;
@@ -58,9 +91,10 @@ function gathered(p) {
   return new Promise((res) => {
     if (p.iceGatheringState === 'complete') return res();
     let done = false; const fin = () => { if (!done) { done = true; clearTimeout(t); res(); } };
-    const t = setTimeout(fin, noNet() ? 1500 : 2500);
+    const withTurn = p.getConfiguration().iceServers.some(s => (Array.isArray(s.urls) ? s.urls : [s.urls]).some(u => /^turns?:/i.test(u)));
+    const t = setTimeout(fin, noNet() ? 1500 : withTurn ? 12000 : 2500);
     p.addEventListener('icegatheringstatechange', () => { if (p.iceGatheringState === 'complete') fin(); });
-    p.addEventListener('icecandidate', (e) => { if (e.candidate && / typ srflx/.test(e.candidate.candidate)) setTimeout(fin, 250); });
+    p.addEventListener('icecandidate', (e) => { if (!withTurn && e.candidate && / typ srflx/.test(e.candidate.candidate)) setTimeout(fin, 250); });
   });
 }
 function wireChannel(ch) {
@@ -82,7 +116,7 @@ async function startHost() {
   $('show-status').textContent = '接続情報を準備中…';
   await gathered(pc);
   try { myCode = pack_sdp(pc.localDescription.sdp, true); }
-  catch (e) { return fail('ネットワークが見つかりません。Wi-Fiかテザリングに接続してください。'); }
+  catch (e) { return fail('利用できる接続候補がありません。Wi-FiまたはTURN設定・管理者の許可状況を確認してください。'); }
   relayKey = crypto.getRandomValues(new Uint8Array(16));
   myLink = joinUrl(myCode, relayKey);
   renderQR(myLink);
@@ -102,6 +136,7 @@ async function acceptOffer(code, deliver, peerName) {
   mine.ondatachannel = (e) => { if (pc === mine) wireChannel(e.channel); };
   await mine.setRemoteDescription({ type: 'offer', sdp: unpack_sdp(code) });
   await mine.setLocalDescription(await mine.createAnswer());
+  connectionTimeout(mine);
   if (pc !== mine) return;
   showQR(peerName ? `${esc(peerName)}とつないでいます…` : '<span class="step">2</span>つないでいます…', '', !peerName);
   $('b-scan-answer').classList.add('hidden');
@@ -110,7 +145,7 @@ async function acceptOffer(code, deliver, peerName) {
   await gathered(mine);
   if (pc !== mine) return;
   try { myCode = pack_sdp(mine.localDescription.sdp, false); }
-  catch (e) { return fail('ネットワークが見つかりません。Wi-Fiかテザリングに接続してください。'); }
+  catch (e) { return fail('利用できる接続候補がありません。Wi-FiまたはTURN設定・管理者の許可状況を確認してください。'); }
   myLink = myCode;
   if (deliver) {
     try {
@@ -131,6 +166,7 @@ async function acceptAnswer(code) {
   if (!pc || pc.remoteDescription) return;
   stopRelay();
   await pc.setRemoteDescription({ type: 'answer', sdp: unpack_sdp(code) });
+  connectionTimeout(pc);
   show('show');
   $('show-status').textContent = 'つないでいます…';
 }
@@ -190,6 +226,7 @@ async function relayListen(key) {
   const k = await aesKey(key);
   const es = new EventSource(`${RELAY}/${await relayTopic(key)}/sse?since=all`);
   relayES = es;
+  es.onerror = () => { if (relayES === es && pc && !pc.remoteDescription) $('show-status').textContent = '自動返信の通信に失敗しました。相手に出た返信QRを読み取るか、コードを貼り付けてください。'; };
   es.onmessage = async (e) => {
     let msg; try { msg = JSON.parse(e.data); } catch { return; }
     if (msg.event && msg.event !== 'message') return;
@@ -295,7 +332,7 @@ async function connectPeer(p, auto = false) {
   await gathered(mine);
   if (pc !== mine) return;
   try { myCode = pack_sdp(mine.localDescription.sdp, true); }
-  catch (e) { return fail('ネットワークが見つかりません。Wi-Fiかテザリングに接続してください。'); }
+  catch (e) { return fail('利用できる接続候補がありません。Wi-FiまたはTURN設定・管理者の許可状況を確認してください。'); }
   if (!peerES) peerListen();
   await relayPost(p.topic, await seal(p.key, { k: 'offer', from: myId(), n: my.n, ts: Date.now(), code: myCode, nn: $('o-nonet').checked ? 1 : 0 }));
   clearTimeout(inviteTimer);
@@ -306,14 +343,18 @@ async function connectPeer(p, auto = false) {
   }, auto ? 12000 : 25000);
 }
 
-function onConnected() {
+async function onConnected() {
   stopScan(); stopRelay(); stopPeerListen(); clearTimeout(inviteTimer); invite = null;
   try { $('safety').textContent = safety_code(pc.localDescription.sdp, pc.remoteDescription.sdp); } catch { $('safety').textContent = '---'; }
   $('peer-name').textContent = viaPeer ? `${viaPeer.name}と接続中` : '接続中';
   show('conn');
   if (navigator.wakeLock) navigator.wakeLock.request('screen').catch(() => {});
   lanes = [dc];
-  if (role === 'host') for (let k = 1; k < LANES; k++) openLane(k).catch(() => {});
+  const connectedPC = pc;
+  $('connection-route').textContent = '通信経路を確認中…';
+  await showRoute(connectedPC);
+  if (pc !== connectedPC) return;
+  if (role === 'host' && !$('o-turn-only').checked) for (let k = 1; k < LANES; k++) openLane(k).catch(() => {});
   send({ t: 'hello', id: myId(), name: myName(), remember: $('o-remember').checked });
 }
 
@@ -360,7 +401,7 @@ function addLane(ch) {
   ch.onclose = () => { lanes = lanes.filter((x) => x !== ch); updLanes(); };
 }
 function lanePC() {
-  const p = new RTCPeerConnection({ iceServers: iceServers() });
+  const p = new RTCPeerConnection(rtcConfig());
   extra.push(p);
   return p;
 }
@@ -492,6 +533,10 @@ async function handleCode(raw) {
   try {
     if (scanMode === 'offer') {
       if (j.nonet) $('o-nonet').checked = true;
+      if (txt.startsWith('QD2|') && !noNet() && !turnServer()) {
+        $('turn-settings').open = true;
+        return fail('相手が中継候補を使用しています。両端末で許可済みTURN設定を入力し、アプリ内でQRを読み直してください。') || true;
+      }
       viaPeer = null;
       await acceptOffer(txt, j.key ? (c) => relaySend(j.key, c) : null);
     } else await acceptAnswer(txt);
@@ -969,6 +1014,16 @@ async function main() {
   $('o-name').onchange = () => { setMyName($('o-name').value); $('o-name').value = myName(); };
   try { $('o-remember').checked = localStorage.getItem('qd-remember') !== '0'; } catch {}
   $('o-remember').onchange = () => { try { localStorage.setItem('qd-remember', $('o-remember').checked ? '1' : '0'); } catch {} };
+  $('b-cloud-qr').onclick = () => {
+    const out = $('cloud-qr'), status = $('cloud-status'); out.innerHTML = ''; status.textContent = '';
+    try {
+      const url = new URL($('o-cloud-url').value.trim());
+      if (url.protocol !== 'https:' || url.username || url.password) throw new Error('HTTPSの共有リンクを入力してください。');
+      out.innerHTML = qr_svg(url.href);
+      status.textContent = '相手の標準カメラで読み取ってください。アクセス権は共有サービス側の設定が適用されます。';
+    } catch { status.textContent = '有効なHTTPS共有リンクを入力してください（長すぎるリンクは短縮せず、元のサービスで共有リンクを作り直してください）。'; }
+  };
+  $('o-cloud-url').oninput = () => { $('cloud-qr').innerHTML = ''; $('cloud-status').textContent = ''; };
   $('b-clear').onclick = async () => { await clearAll(); showUsage(); };
   refreshPeers();
   $('b-host').onclick = () => { stopAuto(); $('e-core').classList.add('hidden'); startHost().catch((e) => fail(String(e))); };
