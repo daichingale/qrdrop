@@ -1,3 +1,4 @@
+import { initHttpsTransfer } from './https-transfer.js';
 import { packWithRelay, unpackWithRelay, kindWithRelay } from './ice.js';
 import init, { pack_sdp as packLegacy, unpack_sdp as unpackLegacy, packed_kind as kindLegacy, safety_code, qr_svg, qr_decode_rgba, Hasher } from './pkg/qrdrop_core.js';
 import { initStore, canResume, probe, openSink, fileId, usage, clearAll, closeAll, freeSpace } from './store.js';
@@ -59,9 +60,9 @@ function rtcConfig() {
   if (turn) iceServers.push(turn);
   return { iceServers, iceTransportPolicy: turn && $('o-turn-only').checked ? 'relay' : 'all' };
 }
-const connectionAdvice = () => '接続できませんでした。端末間通信が制限されている場合は、詳細設定の許可済みTURN中継、またはクラウド共有リンクのQRを利用してください。';
+const connectionAdvice = () => '接続できませんでした。端末間通信が制限されている場合は、詳細設定の許可済みTURN中継、またはHTTPSファイル転送を利用してください。';
 function connectionTimeout(p) {
-  setTimeout(() => { if (pc === p && dc?.readyState !== 'open' && p.remoteDescription) fail(connectionAdvice()); }, 40000);
+  setTimeout(() => { if (pc === p && dc?.readyState !== 'open' && p.remoteDescription) { fail(connectionAdvice()); $('https-transfer').open = true; } }, 40000);
 }
 async function showRoute(p) {
   try {
@@ -80,7 +81,7 @@ function newPC() {
   const p = new RTCPeerConnection(rtcConfig());
   p.onconnectionstatechange = () => {
     const s = p.connectionState;
-    if (s === 'failed' && p === pc) fail(connectionAdvice());
+    if (s === 'failed' && p === pc) { fail(connectionAdvice()); $('https-transfer').open = true; }
     if (s === 'disconnected' || s === 'closed') { if (!$('v-conn').classList.contains('hidden')) setTimeout(() => { if (p === pc && p.connectionState !== 'connected') reset('切断されました。受信済みの部分は保存されているので、もう一度つなぐと続きから送れます。', true); }, 3000); }
   };
   return p;
@@ -1014,6 +1015,7 @@ async function main() {
   $('o-name').onchange = () => { setMyName($('o-name').value); $('o-name').value = myName(); };
   try { $('o-remember').checked = localStorage.getItem('qd-remember') !== '0'; } catch {}
   $('o-remember').onchange = () => { try { localStorage.setItem('qd-remember', $('o-remember').checked ? '1' : '0'); } catch {} };
+  initHttpsTransfer(qr_svg);
   $('b-cloud-qr').onclick = () => {
     const out = $('cloud-qr'), status = $('cloud-status'); out.innerHTML = ''; status.textContent = '';
     try {

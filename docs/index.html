@@ -159,6 +159,21 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
         <li><b>3</b><span>自動でつながります。送信・受信はどちらからでもOK</span></li>
       </ol>
     </div>
+    <details class="card" id="https-transfer">
+      <summary>HTTPSファイル転送（許可済みサーバー）</summary>
+      <p class="t">直接接続できない場合に、暗号化したファイルを専用サーバーへ一時保存し、QRで相手に渡します。学校が許可したサーバー上で開いた場合のみ使えます。1ファイル32 MiBまで・最大1時間。QRを知る人は受信できるため、対象者にだけ見せてください。</p>
+      <div class="stack">
+        <label>送信用キー<input id="https-token" type="password" class="txtin" style="width:100%" autocomplete="off" placeholder="管理者から指定されたキー"></label>
+        <input id="https-file" type="file" aria-label="送信ファイル">
+        <button id="https-upload" class="sec">暗号化して送信・QRを作成</button>
+        <div id="https-qr" style="width:min(100%,280px);margin:auto"></div>
+        <button id="https-copy" class="sec hidden">共有リンクをコピー</button>
+        <button id="https-revoke" class="sec" disabled>共有を終了する</button>
+        <button id="https-receive" disabled>受け取る</button>
+        <a id="https-save" class="hidden" download>ファイルを保存</a>
+        <p id="https-status" class="status" role="status" aria-live="polite"></p>
+      </div>
+    </details>
     <details class="card" id="turn-settings">
       <summary>詳細設定・学校Wi-Fi向け中継</summary>
       <label class="opt"><span class="t">インターネットを使わない<small>同じWi-Fi・テザリング専用にします。オフ（標準）のときは、つながりやすくするため、外部のSTUNサーバーに自分のアドレスを一度だけ問い合わせます。中継を設定しない場合、ファイルは端末どうしで直接送ります</small></span><input type="checkbox" id="o-nonet"></label>
