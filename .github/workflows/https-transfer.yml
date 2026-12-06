@@ -1,0 +1,22 @@
+name: HTTPS transfer checks
+on:
+  push:
+    branches: [network-compatibility, main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --input-type=module --check < docs/app.js
+      - run: node --input-type=module --check < docs/ice.js
+      - run: node --input-type=module --check < docs/https-transfer.js
+      - run: node --input-type=module --check < docs/connection.js
+      - run: node --check docs/sw.js
+      - run: node --test test/*.test.mjs
