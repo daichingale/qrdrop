@@ -19,3 +19,10 @@ test('actual shipped WASM: QD1 remains identical; QD2 relay offer/answer survive
   }
   assert.throws(()=>unpackWithRelay('QD2|O|abc|pwd|fp|r,203.0.113.2,99999',core.unpack_sdp));
 });
+
+
+test('real compact codec preserves IPv6 and mDNS host candidates for local or cross-network negotiation',()=>{
+  const mixed=sdp+'a=candidate:8 1 udp 1 2001:db8::1234 34567 typ srflx raddr :: rport 0\r\n'+'a=candidate:9 1 udp 1 a1234567-1234-1234-1234-123456789abc.local 23456 typ host\r\n';
+  const code=packWithRelay(mixed,true,core.pack_sdp),restored=unpackWithRelay(code,core.unpack_sdp);
+  assert.match(restored,/2001:db8::1234 34567 typ srflx/);assert.match(restored,/a1234567-1234-1234-1234-123456789abc.local 23456 typ host/);
+});

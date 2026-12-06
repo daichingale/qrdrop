@@ -142,11 +142,26 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
 <main>
   <header>
     <img src="icon.svg" alt="">
-    <div><h1>QR<span>Drop</span></h1><p class="sub">スマホ同士をQRでつなぐ · 2026.12.06.4</p></div>
+    <div><h1>QR<span>Drop</span></h1><p class="sub">スマホ同士をQRでつなぐ · 2026.12.06.5</p></div>
   </header>
 
   <!-- HOME -->
   <section id="v-home">
+    <div class="card" id="online-transfer">
+      <h2>通常接続（PC・Android・iPhone）</h2>
+      <p>両端末がネットにつながっている場合はこちら。同じWi-Fiでも、PCが学校Wi-Fi・スマホがモバイル回線でも接続を試せます。回線の組み合わせ・通信制限によって接続できない場合があります。</p>
+      <div class="stack">
+        <button id="b-host">通常接続のQRを表示</button>
+        <button id="b-guest" class="sec">通常接続のQRを読み取る</button>
+      </div>
+      <p style="margin-top:10px">この入口はネットなし設定を解除し、既存のSTUNで外部アドレス候補を探索します。ファイルをSTUNへ送ることはありません。TURNは管理者の許可済み設定がある場合だけ使います。</p>
+      <ol class="steps">
+        <li><b>1</b><span>どちらか1台で「通常接続のQRを表示」</span></li>
+        <li><b>2</b><span>もう1台で「通常接続のQRを読み取る」（標準カメラでも可）</span></li>
+        <li><b>3</b><span>両端末の画面を開いたまま待つ。つながらない時は返信QRを読む</span></li>
+      </ol>
+    </div>
+
     <div class="card" id="local-transfer">
       <h2>写真・動画を送る（ネット回線・ルーター不要）</h2>
       <p>Android同士・AndroidとiPhone向け。スマホのテザリングでつなぎ、写真・動画はWi-Fiで直接転送します。QRは接続情報の交換だけに使います。</p>
@@ -176,17 +191,7 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
       <div id="peer-list"></div>
       <p style="margin-top:10px;font-size:12.5px">名前を押すとQRなしでつながります。相手の端末でもQRDropを開いておいてください。</p>
     </div>
-    <div class="card">
-      <div class="stack">
-        <button id="b-host">接続を開始（QRを表示）</button>
-        <button id="b-guest" class="sec">アプリ内でQRを読み取る</button>
-      </div>
-      <ol class="steps">
-        <li><b>1</b><span>どちらか1台（PCならPC）で「接続を開始」</span></li>
-        <li><b>2</b><span>もう1台のQRDropで「QRを読み取る」を押す（標準カメラでも可）</span></li>
-        <li><b>3</b><span>両端末の画面を開いたまま待つ。つながらない時は返信QRを読む</span></li>
-      </ol>
-    </div>
+    <button id="b-retry-home" class="sec hidden" style="margin-bottom:12px">前の接続方法でQRからやり直す</button>
     <details class="card" id="optical-transfer">
       <summary>QRだけで送る（Wi-Fi・ネット不要）</summary>
       <p>画面のQRを相手のカメラで読み取る方式です。Wi-Fi・テザリング・Bluetoothは使いません。短文または1ファイル32 KiBまで。大きさによって数分かかります。</p>
@@ -237,7 +242,7 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
       <summary>詳細設定・学校Wi-Fi向け中継</summary>
       <label class="opt"><span class="t">インターネットを使わない<small>同じWi-Fi・テザリング専用にします。オフ（標準）のときは、つながりやすくするため、外部のSTUNサーバーに自分のアドレスを一度だけ問い合わせます。中継を設定しない場合、ファイルは端末どうしで直接送ります</small></span><input type="checkbox" id="o-nonet"></label>
       <div class="opt" style="display:block">
-        <div class="t"><b>許可済みTURN中継（任意）</b><small>学校の管理者が許可した中継サーバーを両端末で設定し、アプリ内でQRを読み取ってください。設定があれば直接通信と中継を候補にします。TURN/TLSの443番ポートにも対応しますが、学校のネットワークで許可されている場合に限ります。認証情報は画面を閉じると失われます。</small></div>
+        <div class="t"><b>許可済みTURN中継（任意）</b><small>学校の管理者が許可した中継サーバーを必要な端末で設定し、アプリ内でQRを読み取ってください。設定があれば直接通信と中継を候補にします。TURN/TLSの443番ポートにも対応しますが、学校のネットワークで許可されている場合に限ります。認証情報は画面を閉じると失われます。</small></div>
         <div class="stack" style="margin-top:8px">
           <label>TURN URL<input id="o-turn-url" class="txtin" style="width:100%" placeholder="turns:turn.example.org:443?transport=tcp" autocomplete="off" spellcheck="false"></label>
           <label>ユーザー名<input id="o-turn-user" class="txtin" style="width:100%" autocomplete="off" spellcheck="false"></label>
@@ -276,6 +281,7 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
       <div class="stack">
         <button id="b-scan-answer" class="sec hidden">返信QRを読み取る（自動接続できない時）</button>
         <button class="sec" id="b-copy">コードをコピー</button>
+        <button class="sec hidden" id="b-retry-show">接続QRを作り直す / 読み取り直す</button>
         <button class="sec" id="b-cancel1">やめる</button>
       </div>
       <p class="status" id="show-status"></p>
@@ -343,6 +349,7 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
     <button class="sec" id="b-close">切断する</button>
   </section>
 
+  <details class="card" id="connection-diagnostics" hidden><summary>接続診断（端末内だけで表示）</summary><pre id="diagnosis-text" style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px"></pre><button id="b-copy-diagnosis" class="sec">診断をコピー</button><p>コピーした内容は送信されません。必要な相手に自分で共有できます。学校の通信制限が原因とは、この診断だけでは断定できません。</p></details>
   <p class="foot">ファイルは端末どうしで直接・暗号化して送信。サーバーには保存されません。<br><a href="https://github.com/daichingale/qrdrop#仕組み">仕組みとソースコード</a></p>
 </main>
 <script type="module" src="app.js"></script>

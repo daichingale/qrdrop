@@ -23,7 +23,7 @@ test('QR ICE waits for late mobile candidates and ends on complete, close or dea
   peer.dispatchEvent(new Event('icecandidate'));await tick();assert.equal(finished,false);
   peer.iceGatheringState='complete';peer.dispatchEvent(new Event('icegatheringstatechange'));await result;
   const closed=new Peer(),pending=waitForCandidates(closed,{timeoutMs:1000});closed.connectionState='closed';closed.dispatchEvent(new Event('connectionstatechange'));await pending;
-  await waitForCandidates(new Peer(),{timeoutMs:5});
+  assert.equal((await waitForCandidates(new Peer(),{timeoutMs:5})).complete,false);
 });
 test('mobile background/foreground releases and reacquires wake lock without leaking pending requests',async()=>{
   const doc={hidden:false};let needed=true,calls=0,releases=0,resolve;
@@ -54,15 +54,17 @@ function harness(){
     constructor(config){super();this.config=config;peers.push(this);}
     createDataChannel(){const ch=Object.assign(new EventTarget(),{readyState:'connecting',bufferedAmount:0,close(){this.readyState='closed';},send(v){channels.push(v);}});return ch;}
     async createOffer(){return {type:'offer',sdp:'test'};}
+    async createAnswer(){return {type:'answer',sdp:'test'};}
+    async setRemoteDescription(description){this.remoteDescription=description;}
     async setLocalDescription(sdp){this.localDescription=sdp;}
     close(){this.connectionState='closed';this.dispatchEvent(new Event('connectionstatechange'));}
   }
   const context={...connection,console,TextEncoder,TextDecoder,URL,URLSearchParams,crypto,Uint8Array,DataView,Blob,File,Map,Set,Promise,performance,setTimeout,clearTimeout,
     navigator:{userAgent:'Android',onLine:true,mediaDevices:{}},document:{hidden:false,getElementById:el,createElement:()=>el('canvas')},window:{scrollTo(){}},matchMedia:()=>({matches:false}),location:{origin:'https://approved.example',pathname:'/',hostname:'approved.example'},
-    RTCPeerConnection:RTC,packWithRelay:()=> 'QD1|test',packLegacy(){},unpackLegacy(){},unpackWithRelay(){},kindWithRelay(){},qr_svg:s=>s,b64u:b=>Buffer.from(b).toString('base64url'),
-    closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
+    RTCPeerConnection:RTC,packWithRelay:()=> 'QD1|test',packLegacy(){},kindLegacy(){},unpackLegacy(){},unpackWithRelay(){},kindWithRelay(){},qr_svg:s=>s,b64u:b=>Buffer.from(b).toString('base64url'),unb64u:s=>new Uint8Array(Buffer.from(s,'base64url')),
+    myId:()=> 'test-id',myName:()=> 'Test phone',closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
-  runInNewContext(appSource+`;globalThis.api={startHost,startLocalTransfer,reset,startScan,sendAll,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},state:()=>({pc,dc,myLink,autoPeer}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={startHost,startLocalTransfer,startOnlineTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,reset,startScan,sendAll,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},state:()=>({pc,dc,myLink,autoPeer}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
 test('cancel during ICE gathering never resurrects QR/listener; offline QR makes no external connection',async()=>{
@@ -145,4 +147,64 @@ test('large P2P video resumes from receiver offset across read slices with exact
   h.api.transfer({sctp:{maxMessageSize:16384}},channel,files);await h.api.sendAll({0:start});
   assert.equal(received,data.length-start);assert.deepEqual(restored,data);
   const hasher=new core.Hasher();hasher.update(data);assert.equal(done.hash,hasher.finalize_hex());hasher.free();
+});
+
+
+test('normal mode clears stale local-only setting and ignores unreliable offline hint',async()=>{
+  const h=harness();h.el('o-nonet').checked=true;h.context.navigator.onLine=false;
+  const pending=h.api.startOnlineTransfer('host');await tick();const peer=h.peers[0];
+  assert.equal(h.el('o-nonet').checked,false);assert.equal(peer.getConfiguration().iceServers.length,2);
+  peer.iceGatheringState='complete';peer.dispatchEvent(new Event('icegatheringstatechange'));await pending;
+  assert.match(h.api.state().myLink,/&n=0$/);h.api.reset();
+});
+test('QR link mode is explicit and old normal links with reply key remain normal',()=>{
+  const h=harness(),key=Buffer.alloc(16,1).toString('base64url');
+  assert.equal(h.api.parseJoin('#c=code&n=1').mode,'local');
+  assert.equal(h.api.parseJoin('#c=code&n=0').mode,'online');
+  assert.equal(h.api.parseJoin('#c=code&k='+key).mode,'online');
+  assert.equal(h.api.parseJoin('QD1|raw').mode,null);
+});
+test('manual retry uses a fresh peer and retains chosen network mode',async()=>{
+  const h=harness();const first=h.api.startLocalTransfer('host');await tick();const old=h.peers[0];
+  old.iceGatheringState='complete';old.dispatchEvent(new Event('icegatheringstatechange'));await first;
+  const retry=h.api.retryConnection();await tick();const next=h.peers[1];assert.equal(old.connectionState,'closed');assert.notEqual(next,old);assert.equal(next.getConfiguration().iceServers.length,0);
+  next.iceGatheringState='complete';next.dispatchEvent(new Event('icegatheringstatechange'));await retry;h.api.reset();
+});
+test('late failure from replaced host preparation cannot reset a new attempt',async()=>{
+  const h=harness();let reject,count=0;
+  h.context.RTCPeerConnection.prototype.createOffer=()=>++count===1?new Promise((_,r)=>{reject=r;}):Promise.resolve({type:'offer',sdp:'test'});
+  const old=h.api.startHost();await tick();const current=h.api.startHost();await tick();const peer=h.peers[1];
+  reject(Error('old closed task'));await old;assert.equal(h.api.state().pc,peer);
+  peer.iceGatheringState='complete';peer.dispatchEvent(new Event('icegatheringstatechange'));await current;h.api.reset();
+});
+test('overlapping reply listeners create only the latest authorized listener',async()=>{
+  const h=harness();h.api.transfer({remoteDescription:null},{readyState:'connecting'},[]);
+  const key=crypto.getRandomValues(new Uint8Array(16));await Promise.all([h.api.relayListen(key),h.api.relayListen(key)]);
+  assert.equal(h.network.length,1);h.api.stopRelay();
+});
+test('hello is sent immediately while route statistics are still pending',async()=>{
+  const h=harness();let resolve;const packets=[];
+  const peer={getStats:()=>new Promise(r=>{resolve=r;})};h.api.transfer(peer,{readyState:'open',send:v=>packets.push(JSON.parse(v))},[]);
+  const connected=h.api.onConnected();await tick();assert.equal(packets[0].t,'hello');resolve(new Map());await connected;h.api.reset();
+});
+test('candidate diagnostics distinguish missing external candidates and never include addresses or secrets',()=>{
+  const {candidateSummary,connectionDiagnosis}=connection;
+  const sdp=['a=candidate:1 1 udp 1 192.168.23.4 1234 typ host','a=candidate:2 1 udp 1 abc-123.local 2345 typ host','a=candidate:3 1 udp 1 203.0.113.2 4567 typ srflx','a=candidate:4 1 udp 1 2001:db8::2 5678 typ relay','a=candidate:5 1 tcp 1 192.168.23.4 9 typ host tcptype active','a=ice-pwd:super-secret'].join('\r\n');
+  const c=candidateSummary(sdp);assert.deepEqual(c,{host:2,srflx:1,relay:1,tcp:1});
+  const report=connectionDiagnosis({local:c,remote:null,stage:'failed',errors:[701,701]});assert.ok(!report.includes('192.168'));assert.ok(!report.includes('super-secret'));assert.match(report,/断定できません/);
+  const missing=connectionDiagnosis({local:{host:1,srflx:0,relay:0,tcp:0},stage:'failed'});assert.match(missing,/取得できていません/);
+  assert.match(connectionDiagnosis({local:c,stage:'waiting'}),/返信待ち/);
+});
+
+
+test('incoming normal QR accepts a remote TURN candidate without local TURN credentials',async()=>{
+  const h=harness();h.el('o-nonet').checked=false;h.api.offerMode();h.context.kindWithRelay=()=> 'offer';h.context.unpackWithRelay=()=> 'remote SDP';
+  h.context.waitForCandidates=async()=>({complete:true});
+  assert.equal(await h.api.handleCode('#c='+encodeURIComponent('QD2|O|remote')+'&n=0'),true);
+  assert.equal(h.el('o-nonet').checked,false);assert.equal(h.peers.length,1);assert.equal(h.peers[0].getConfiguration().iceServers.length,2);assert.equal(h.api.state().pc,h.peers[0]);h.api.reset();
+});
+
+test('incoming normal QR cannot silently enable networking in explicitly local-only mode',async()=>{
+  const h=harness();h.el('o-nonet').checked=true;h.api.offerMode();h.context.kindWithRelay=()=> 'offer';
+  await h.api.handleCode('#c=remote&n=0');assert.equal(h.el('o-nonet').checked,true);assert.equal(h.peers.length,0);assert.equal(h.network.length,0);assert.match(h.el('e-core').textContent,/選び直して/);
 });
