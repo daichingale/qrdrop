@@ -1,8 +1,9 @@
-name: HTTPS transfer checks
+name: QRDrop checks and publish
 on:
   push:
     branches: [network-compatibility, main]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -20,3 +21,28 @@ jobs:
       - run: node --input-type=module --check < docs/connection.js
       - run: node --check docs/sw.js
       - run: node --test test/*.test.mjs
+
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: docs
+      - name: Publish tested site
+        id: deployment
+        uses: actions/deploy-pages@v4
