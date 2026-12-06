@@ -160,8 +160,8 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
       </div>
       <ol class="steps">
         <li><b>1</b><span>どちらか1台（PCならPC）で「接続を開始」</span></li>
-        <li><b>2</b><span>もう1台のスマホの標準カメラでQRを読む</span></li>
-        <li><b>3</b><span>自動でつながります。送信・受信はどちらからでもOK</span></li>
+        <li><b>2</b><span>もう1台のQRDropで「QRを読み取る」を押す（標準カメラでも可）</span></li>
+        <li><b>3</b><span>両端末の画面を開いたまま待つ。つながらない時は返信QRを読む</span></li>
       </ol>
     </div>
     <details class="card" id="https-transfer">
@@ -226,7 +226,7 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
       <p id="show-desc"></p>
       <div class="qr" id="show-qr"></div>
       <div class="stack">
-        <button id="b-scan-answer" class="sec hidden">（ネット未接続時）相手に出たQRを読み取る</button>
+        <button id="b-scan-answer" class="sec hidden">返信QRを読み取る（自動接続できない時）</button>
         <button class="sec" id="b-copy">コードをコピー</button>
         <button class="sec" id="b-cancel1">やめる</button>
       </div>
