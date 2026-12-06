@@ -395,6 +395,7 @@ function stopPeerListen() { if (peerES) { peerES.close(); peerES = null; } }
 async function connectPeer(p, auto = false) {
   if (noNet()) { stopAuto(); info('インターネットなしでは名前による接続は使えません。両端末でQRを読み取って接続してください。'); return; }
   if (!auto) stopAuto();
+  lastAttempt={side:'host',local:false};
   if (pc) reset();
   $('e-core').classList.add('hidden');
   role = 'host'; viaPeer = p;

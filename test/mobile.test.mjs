@@ -64,7 +64,7 @@ function harness(){
     RTCPeerConnection:RTC,packWithRelay:()=> 'QD1|test',packLegacy(){},kindLegacy(){},unpackLegacy(){},unpackWithRelay(){},kindWithRelay(){},qr_svg:s=>s,b64u:b=>Buffer.from(b).toString('base64url'),unb64u:s=>new Uint8Array(Buffer.from(s,'base64url')),
     myId:()=> 'test-id',myName:()=> 'Test phone',closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
-  runInNewContext(appSource+`;globalThis.api={startHost,startLocalTransfer,startOnlineTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,reset,startScan,sendAll,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},state:()=>({pc,dc,myLink,autoPeer}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={startHost,startLocalTransfer,startOnlineTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,reset,startScan,sendAll,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},state:()=>({pc,dc,myLink,autoPeer,lastAttempt}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
 test('cancel during ICE gathering never resurrects QR/listener; offline QR makes no external connection',async()=>{
@@ -207,4 +207,12 @@ test('incoming normal QR accepts a remote TURN candidate without local TURN cred
 test('incoming normal QR cannot silently enable networking in explicitly local-only mode',async()=>{
   const h=harness();h.el('o-nonet').checked=true;h.api.offerMode();h.context.kindWithRelay=()=> 'offer';
   await h.api.handleCode('#c=remote&n=0');assert.equal(h.el('o-nonet').checked,true);assert.equal(h.peers.length,0);assert.equal(h.network.length,0);assert.match(h.el('e-core').textContent,/選び直して/);
+});
+
+test('remembered-peer call updates QR retry role without starting stale guest mode',async()=>{
+  const h=harness();h.context.navigator.mediaDevices.getUserMedia=async()=>{throw Error('no camera');};
+  await h.api.startOnlineTransfer('guest');
+  const pending=h.api.connectPeer({id:'other-phone',name:'Other phone'});await tick();
+  assert.equal(h.api.state().lastAttempt.side,'host');assert.equal(h.api.state().lastAttempt.local,false);
+  h.api.reset();await pending;
 });
