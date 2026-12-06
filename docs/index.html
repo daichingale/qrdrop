@@ -35,7 +35,7 @@ button:disabled{opacity:.45;cursor:default}
 button:active{transform:scale(.99)}
 .row{display:flex;gap:10px}.row>*{flex:1}
 .stack>*+*{margin-top:10px}
-.hidden{display:none!important}
+.hidden,[hidden]{display:none!important}
 .err{color:var(--ng);font-size:14px;margin:8px 0 0}
 .status{font-size:14px;color:var(--mut);text-align:center;margin:10px 0 0}
 
@@ -72,6 +72,9 @@ video.mirror{transform:scaleX(-1)}
 .scanbox:after{content:"";position:absolute;inset:16%;border:3px solid var(--acc);border-radius:14px;box-shadow:0 0 0 9999px rgba(0,0,0,.3)}
 textarea{display:block;width:100%;background:var(--card2);color:var(--fg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font:inherit;font-size:15px;resize:vertical}
 textarea:focus,select:focus{outline:2px solid var(--acc);outline-offset:1px}
+#opt-qr:empty{display:none}
+#opt-qr svg{display:block;width:100%;height:auto}
+#opt-save{overflow-wrap:anywhere}
 #https-qr svg{display:block;width:100%;height:auto;background:white;padding:10px;border-radius:12px}
 #https-server{overflow-wrap:anywhere}
 #https-transfer input[type=file]{max-width:100%}
@@ -139,7 +142,7 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
 <main>
   <header>
     <img src="icon.svg" alt="">
-    <div><h1>QR<span>Drop</span></h1><p class="sub">スマホ同士をQRでつなぐ · 2026.12.06.2</p></div>
+    <div><h1>QR<span>Drop</span></h1><p class="sub">スマホ同士をQRでつなぐ · 2026.12.06.3</p></div>
   </header>
 
   <!-- HOME -->
@@ -164,6 +167,33 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
         <li><b>3</b><span>両端末の画面を開いたまま待つ。つながらない時は返信QRを読む</span></li>
       </ol>
     </div>
+    <details class="card" id="optical-transfer">
+      <summary>QRだけで送る（Wi-Fi・ネット不要）</summary>
+      <p>画面のQRを相手のカメラで読み取る方式です。Wi-Fi・テザリング・Bluetoothは使いません。短文または1ファイル32 KiBまで。大きさによって数分かかります。</p>
+      <p>事前に両端末でこのアプリをオンラインで開いて保存してください。初めて使う端末に、電波なしでアプリを配ることはできません。端末のカメラ許可が必要です。</p>
+      <p id="offline-ready" role="status">オフライン保存を確認中…</p>
+      <button id="offline-check" class="sec">オフライン保存を確認する</button>
+      <p>QRには復号鍵も含まれます。対象者にだけ見せ、受信後に両画面の確認番号を比べてください。</p>
+      <div class="stack">
+        <label>送る短文<textarea id="opt-text" maxlength="32768" placeholder="Wi-Fiなしで渡したい短文"></textarea></label>
+        <label>または小さいファイル（選択すると短文より優先）<input id="opt-file" type="file" style="max-width:100%"></label>
+        <button id="opt-send">QRにして表示する</button>
+        <div id="opt-qr" class="qr"></div>
+        <p id="opt-number" class="status"></p>
+        <label>QRの切り替え間隔<select id="opt-speed"><option value="1200">標準（1.2秒）</option><option value="2000">ゆっくり（2秒）</option></select></label>
+        <button id="opt-pause" class="sec" disabled>QRの切り替えを一時停止</button>
+        <div class="row"><button id="opt-prev" class="sec" disabled>前のQR</button><button id="opt-next" class="sec" disabled>次のQR</button></div>
+        <button id="opt-receive">カメラで受け取る / 続きから再開</button>
+        <video id="opt-video" playsinline muted hidden></video>
+        <progress id="opt-progress" value="0" max="1" style="width:100%" aria-label="QR受信進捗"></progress>
+        <textarea id="opt-output" readonly hidden aria-label="受信した短文"></textarea>
+        <a id="opt-save" class="btn hidden" download>受信ファイルを保存</a>
+        <button id="opt-stop" class="sec">表示・カメラを停止</button>
+        <button id="opt-clear" class="sec">受信をやり直す（集めたQRを消す）</button>
+        <p id="opt-status" class="status" role="status" aria-live="polite"></p>
+        <p>QRは繰り返し表示します。カメラで読み落としても次の周回で補完します。画面を閉じる・更新すると受信途中のデータは失われます。</p>
+      </div>
+    </details>
     <details class="card" id="https-transfer">
       <summary>HTTPSファイル転送（許可済みサーバー）</summary>
       <p class="t">直接接続できない場合に、暗号化したファイルを専用サーバーへ一時保存し、QRで相手に渡します。学校が許可したサーバー上で開いた場合のみ使えます。1ファイル32 MiBまで・最大1時間。QRを知る人は受信できるため、対象者にだけ見せてください。</p>

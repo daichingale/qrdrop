@@ -1,3 +1,4 @@
+import { initOptical } from './optical.js';
 import { payloadBytes, writableLane, waitForCandidates, screenAwake } from './connection.js';
 import { initHttpsTransfer } from './https-transfer.js';
 import { packWithRelay, unpackWithRelay, kindWithRelay } from './ice.js';
@@ -32,11 +33,13 @@ let peerInfo = null;              // {id, name} of the device on the other end (
 let viaPeer = null;               // remembered device record, when connected by tapping its name
 let resumeQueue = null;           // {peer, files}: files whose sending was interrupted
 
-const awake = screenAwake(navigator, document, () => !!(pc || stream));
+let optical = null;
+const awake = screenAwake(navigator, document, () => !!(pc || stream || optical?.active()));
 let disconnectTimer;
 
 // ------------------------------------------------------------------ views
 function show(v) {
+  if (v !== 'home') optical?.stop();
   for (const s of ['home', 'show', 'scan', 'conn']) $('v-' + s).classList.toggle('hidden', s !== v);
   window.scrollTo(0, 0);
   awake.sync();
@@ -64,11 +67,15 @@ function rtcConfig() {
   if (turn) iceServers.push(turn);
   return { iceServers, iceTransportPolicy: turn && $('o-turn-only').checked ? 'relay' : 'all' };
 }
-const connectionAdvice = () => '接続できませんでした。端末間通信が制限されている場合は、詳細設定の許可済みTURN中継、またはHTTPSファイル転送を利用してください。';
+const connectionAdvice = () => noNet() ? 'インターネットなしの直接接続に失敗しました。同じWi-Fi・テザリングへの接続を確認してください。Wi-Fiも使わない場合は「QRだけで送る」を使ってください。' : '接続できませんでした。端末間通信が制限されている場合は、許可済みTURN・HTTPS転送、または小さいデータ向けの「QRだけで送る」を利用してください。';
+function connectionFailed(dropped = false) {
+  const local = noNet();reset(connectionAdvice(), dropped);
+  if (!local) $('https-transfer').open = true;
+}
 let connectTimer;
 function connectionTimeout(p, delay = 40000) {
   clearTimeout(connectTimer);
-  connectTimer = setTimeout(() => { if (pc === p && dc?.readyState !== 'open' && p.remoteDescription) { fail(connectionAdvice()); $('https-transfer').open = true; } }, delay);
+  connectTimer = setTimeout(() => { if (pc === p && dc?.readyState !== 'open' && p.remoteDescription) { connectionFailed(); } }, delay);
 }
 async function showRoute(p) {
   try {
@@ -90,7 +97,7 @@ function newPC() {
   };
   p.onconnectionstatechange = () => {
     const s = p.connectionState;
-    if (s === 'failed' && p === pc) { reset(connectionAdvice(), true); $('https-transfer').open = true; }
+    if (s === 'failed' && p === pc) { connectionFailed(true); }
     if (s === 'connected' && p === pc) { clearTimeout(disconnectTimer); if (p === pc && dc?.readyState === 'open') showRoute(p); }
     if (s === 'closed' && p === pc) reset('接続が閉じられました。もう一度接続すると受信済み部分から再開できます。', true);
     if (s === 'disconnected' && p === pc) {
@@ -225,6 +232,7 @@ async function relayTopic(key) {
 async function aesKey(key) { return crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt', 'decrypt']); }
 const AAD = new TextEncoder().encode('qrdrop-answer-v1');
 async function relayPost(topic, body) {
+  if (noNet()) throw Error('offline');
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 6000);
   const r = await fetch(`${RELAY}/${topic}`, { method: 'POST', body, signal: ctl.signal, referrerPolicy: 'no-referrer', credentials: 'omit', cache: 'no-store' });
   clearTimeout(t);
@@ -312,10 +320,12 @@ function peerListen() {
   const es = new EventSource(`${RELAY}/${peers.map((p) => p.topic).join(',')}/sse`);
   peerES = es;
   es.onmessage = async (e) => {
+    if (noNet() || peerES !== es) return;
     let msg; try { msg = JSON.parse(e.data); } catch { return; }
     if (msg.event && msg.event !== 'message') return;
     const p = byTopic.get(msg.topic); if (!p) return;
     let o; try { o = await unseal(p.key, String(msg.message || '')); } catch { return; }
+    if (noNet() || peerES !== es) return;
     const key = `${o.k}:${o.n}`;
     if (o.from === myId() || o.from !== p.id || seen.has(key) || Math.abs(Date.now() - Number(o.ts)) > 5 * 60 * 1000) return;
     seen.add(key);
@@ -1033,6 +1043,34 @@ async function showUsage() {
   } catch {}
 }
 
+// Preparation check talks only to the installed worker; no files leave the device.
+function setupOfflineStatus() {
+  let generation = 0;
+  const check = async () => {
+    const mine = ++generation, label = $('offline-ready');
+    label.textContent = 'オフライン保存を確認中…';
+    if (!navigator.serviceWorker) {label.textContent='このブラウザではオフライン保存を確認できません。今開いている画面ではQR転送を使えます。';return;}
+    let timer, port, expired = false;
+    try {
+      const result = await Promise.race([
+        navigator.serviceWorker.ready.then(reg => new Promise((resolve,reject) => {
+          if (expired || !reg.active) return reject(Error('not active'));
+          const channel = new MessageChannel();port=channel.port1;
+          port.onmessage = e => resolve(e.data);
+          reg.active.postMessage({type:'QRDROP_OFFLINE_STATUS'},[channel.port2]);
+        })),
+        new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('timeout')),5000);})
+      ]);
+      if(mine!==generation)return;
+      label.textContent = result?.ready && result?.version==='qrdrop-v12' ? 'この端末にオフライン起動用データを保存済みです。相手の端末でも確認してください。' : '最新版の保存が未完了です。オンラインで開き直して、もう一度確認してください。';
+    } catch {if(mine===generation)label.textContent='保存を確認できませんでした。オンラインで開き直してから再確認してください。';}
+    finally {expired=true;clearTimeout(timer);port?.close();}
+  };
+  $('offline-check').onclick=check;
+  navigator.serviceWorker?.addEventListener('controllerchange',check);
+  check();
+}
+
 // ------------------------------------------------------------------ wiring
 async function main() {
   try { await init(); } catch (e) { $('e-core').textContent = 'このブラウザは対応していません（WebAssembly）'; $('e-core').classList.remove('hidden'); return; }
@@ -1047,6 +1085,8 @@ async function main() {
   try { $('o-remember').checked = localStorage.getItem('qd-remember') !== '0'; } catch {}
   $('o-remember').onchange = () => { try { localStorage.setItem('qd-remember', $('o-remember').checked ? '1' : '0'); } catch {} };
   initHttpsTransfer(qr_svg);
+  optical = initOptical(qr_svg, decodeFrom, {beforeCamera:stopScan, beforeUse:()=>{ $('o-nonet').checked=true;stopRelay();stopPeerListen();stopAuto(); }, activity:()=>awake.sync()});
+  setupOfflineStatus();
   $('b-cloud-qr').onclick = () => {
     const out = $('cloud-qr'), status = $('cloud-status'); out.innerHTML = ''; status.textContent = '';
     try {
