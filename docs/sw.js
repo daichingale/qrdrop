@@ -1,9 +1,9 @@
 // Offline cache (so the app opens on a hotspot with no internet) + Android share-menu target.
-const C = 'qrdrop-v11';
-const FILES = ['./', 'index.html', 'app.js', 'ice.js', 'connection.js', 'https-transfer.js', 'store.js', 'peers.js', 'sink-worker.js', 'pkg/qrdrop_core.js', 'pkg/qrdrop_core_bg.wasm',
+const C = 'qrdrop-v12';
+const FILES = ['./', 'index.html', 'app.js', 'ice.js', 'connection.js', 'optical.js', 'https-transfer.js', 'store.js', 'peers.js', 'sink-worker.js', 'pkg/qrdrop_core.js', 'pkg/qrdrop_core_bg.wasm',
   'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(C).then((c) => c.addAll(FILES))); self.skipWaiting(); });
-self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== C).map((k) => caches.delete(k))))); self.clients.claim(); });
+self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('qrdrop-') && k !== C).map((k) => caches.delete(k))))); self.clients.claim(); });
 
 function shareDB() {
   return new Promise((res, rej) => { const r = indexedDB.open('qrdrop-share', 1); r.onupgradeneeded = () => r.result.createObjectStore('items', { keyPath: 'id' }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
@@ -24,6 +24,19 @@ self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (e.request.method === 'POST' && u.pathname.endsWith('/share-target')) { e.respondWith(handleShare(e.request)); return; }
   if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.includes('/api/')) return;
-  e.respondWith(fetch(e.request).then((r) => { if (r.ok) { const cp = r.clone(); caches.open(C).then((c) => c.put(e.request, cp)); } return r; })
-    .catch(() => caches.match(e.request, { ignoreSearch: true })));
+  const asset = FILES.find(file => new URL(file, self.registration.scope).pathname === u.pathname);
+  if (!asset) return;
+  // Cached app assets open immediately even when an isolated hotspot hangs requests.
+  e.respondWith(caches.open(C).then(cache => cache.match(new URL(asset, self.registration.scope).href))
+    .then(cached => cached || fetch(e.request)));
+});
+self.addEventListener('message', e => {
+  if (e.data?.type !== 'QRDROP_OFFLINE_STATUS' || !e.ports[0]) return;
+  e.waitUntil((async () => {
+    try {
+      const cache = await caches.open(C);
+      const present = await Promise.all(FILES.map(file => cache.match(new URL(file,self.registration.scope).href)));
+      e.ports[0].postMessage({version:C,ready:present.every(Boolean)});
+    } catch {e.ports[0].postMessage({version:C,ready:false});}
+  })());
 });
