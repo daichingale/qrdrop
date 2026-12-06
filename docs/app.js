@@ -119,6 +119,17 @@ function wireChannel(ch) {
   dc.onclose = () => { if (ch === dc) reset('切断されました。受信済みの部分は保存されているので、もう一度つなぐと続きから送れます。', true); };
 }
 
+async function startLocalTransfer(side) {
+  stopAuto();
+  $('o-nonet').checked = true;
+  if (pc) reset();
+  stopRelay();stopPeerListen();
+  $('e-core').classList.add('hidden');
+  if (side === 'host') return startHost();
+  if (side === 'guest') return startScan('offer');
+  throw Error('接続方法が不正です。');
+}
+
 async function startHost() {
   if (pc) reset();
   role = 'host'; viaPeer = null;
@@ -135,7 +146,7 @@ async function startHost() {
   catch (e) { return fail('利用できる接続候補がありません。Wi-FiまたはTURN設定・管理者の許可状況を確認してください。'); }
   relayKey = noNet() ? null : crypto.getRandomValues(new Uint8Array(16));
   myLink = joinUrl(myCode, relayKey);
-  renderQR(myLink);
+  renderQR(noNet() ? '#c=' + encodeURIComponent(myCode) + '&n=1' : myLink);
   $('show-status').textContent = '相手の読み取りを待っています…';
   $('b-copy').textContent = '参加用リンクをコピー（メッセージで送る場合）';
   $('b-scan-answer').classList.remove('hidden');
@@ -1062,7 +1073,7 @@ function setupOfflineStatus() {
         new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('timeout')),5000);})
       ]);
       if(mine!==generation)return;
-      label.textContent = result?.ready && result?.version==='qrdrop-v12' ? 'この端末にオフライン起動用データを保存済みです。相手の端末でも確認してください。' : '最新版の保存が未完了です。オンラインで開き直して、もう一度確認してください。';
+      label.textContent = result?.ready && result?.version==='qrdrop-v13' ? 'この端末にオフライン起動用データを保存済みです。相手の端末でも確認してください。' : '最新版の保存が未完了です。オンラインで開き直して、もう一度確認してください。';
     } catch {if(mine===generation)label.textContent='保存を確認できませんでした。オンラインで開き直してから再確認してください。';}
     finally {expired=true;clearTimeout(timer);port?.close();}
   };
@@ -1099,6 +1110,8 @@ async function main() {
   $('o-cloud-url').oninput = () => { $('cloud-qr').innerHTML = ''; $('cloud-status').textContent = ''; };
   $('b-clear').onclick = async () => { await clearAll(); showUsage(); };
   refreshPeers();
+  $('b-local-host').onclick = () => startLocalTransfer('host').catch(e => fail(String(e.message || e)));
+  $('b-local-guest').onclick = () => startLocalTransfer('guest').catch(e => fail(String(e.message || e)));
   $('b-host').onclick = () => { stopAuto(); $('e-core').classList.add('hidden'); startHost().catch((e) => fail(String(e))); };
   $('b-guest').onclick = () => { stopAuto(); $('e-core').classList.add('hidden'); startScan('offer'); };
   $('b-scan-answer').onclick = () => startScan('answer');

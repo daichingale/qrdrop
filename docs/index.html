@@ -142,11 +142,31 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
 <main>
   <header>
     <img src="icon.svg" alt="">
-    <div><h1>QR<span>Drop</span></h1><p class="sub">スマホ同士をQRでつなぐ · 2026.12.06.3</p></div>
+    <div><h1>QR<span>Drop</span></h1><p class="sub">スマホ同士をQRでつなぐ · 2026.12.06.4</p></div>
   </header>
 
   <!-- HOME -->
   <section id="v-home">
+    <div class="card" id="local-transfer">
+      <h2>写真・動画を送る（ネット回線・ルーター不要）</h2>
+      <p>Android同士・AndroidとiPhone向け。スマホのテザリングでつなぎ、写真・動画はWi-Fiで直接転送します。QRは接続情報の交換だけに使います。</p>
+      <ol class="steps">
+        <li><b>1</b><span>Android側の設定でWi-Fiテザリングをオンにする（機種によって「モバイルホットスポット」）。</span></li>
+        <li><b>2</b><span>もう片方のスマホのWi-Fi設定で、そのネットワーク名を選んで接続する。「インターネットなし」と出ても、この接続を維持する。</span></li>
+        <li><b>3</b><span>両端末でQRDropを開く。片方で「接続QRを表示」、もう片方で「接続QRを読み取る」。返信QRも開始側で読み取る。</span></li>
+        <li><b>4</b><span>同じ確認番号が出たら「写真・動画」で選ぶ。相手が「受け取る」を押す。</span></li>
+      </ol>
+      <div class="stack" style="margin-top:12px">
+        <button id="b-local-host">接続QRを表示（写真・動画）</button>
+        <button id="b-local-guest" class="sec">接続QRを読み取る（写真・動画）</button>
+      </div>
+      <p style="margin-top:12px">この方法は外部のSTUN・TURN・返信中継を使いません。ファイルは外部サーバーへ送信しません。テザリングを有効にできる端末が必要です。速度は端末・距離・周囲の電波によって変わります。</p>
+      <details><summary>初回の準備・オフライン保存</summary>
+        <p>ネットにつながるうちに両端末でこのアプリを開いて保存確認してください。未保存の端末では、初回だけインターネット接続が必要です。</p>
+        <p id="offline-ready" role="status">オフライン保存を確認中…</p>
+        <button id="offline-check" class="sec">オフライン保存を確認する</button>
+      </details>
+    </div>
     <div class="card hint hidden" id="c-share">
       <div class="t"><b id="share-text"></b><small>つないだことのある端末の名前を押すか、「接続を開始」でつなぐと自動で送ります</small></div>
       <button class="sec sm" id="b-share-x" aria-label="取り消す">×</button>
@@ -171,8 +191,6 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
       <summary>QRだけで送る（Wi-Fi・ネット不要）</summary>
       <p>画面のQRを相手のカメラで読み取る方式です。Wi-Fi・テザリング・Bluetoothは使いません。短文または1ファイル32 KiBまで。大きさによって数分かかります。</p>
       <p>事前に両端末でこのアプリをオンラインで開いて保存してください。初めて使う端末に、電波なしでアプリを配ることはできません。端末のカメラ許可が必要です。</p>
-      <p id="offline-ready" role="status">オフライン保存を確認中…</p>
-      <button id="offline-check" class="sec">オフライン保存を確認する</button>
       <p>QRには復号鍵も含まれます。対象者にだけ見せ、受信後に両画面の確認番号を比べてください。</p>
       <div class="stack">
         <label>送る短文<textarea id="opt-text" maxlength="32768" placeholder="Wi-Fiなしで渡したい短文"></textarea></label>
@@ -310,7 +328,8 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
         <button id="b-text" class="sec">送信</button>
       </div>
       <label class="toggle"><input type="checkbox" id="o-auto"> この接続中は確認なしで受け取る</label>
-      <p class="note hidden" id="ios-note">iPhoneは画面を消したりアプリを切り替えたりすると通信が止まります。止まっても、戻れば自動でつなぎ直して続きから送ります。</p>
+      <p class="note">選んだファイルをアプリで再圧縮せず転送します。元形式を保ちたい場合は「ファイル」から選んでください。受信後は保存操作が必要です。</p>
+      <p class="note hidden" id="ios-note">iPhoneは画面を消したりアプリを切り替えたりすると通信が止まることがあります。両端末の画面を開いたまま使ってください。ネットなしで切れた場合は、もう一度QRで接続し、表示された再開ボタンから続けてください。</p>
     </div>
     <div class="card hidden" id="c-incoming">
       <h2>受け取りリクエスト</h2>

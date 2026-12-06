@@ -44,7 +44,7 @@ export function waitForCandidates(peer, { offline = false, timeoutMs } = {}) {
     };
     peer.addEventListener('icegatheringstatechange', changed);
     peer.addEventListener('connectionstatechange', changed);
-    timer = setTimeout(finish, timeoutMs ?? (offline ? 1500 : withTurn ? 12000 : 8000));
+    timer = setTimeout(finish, timeoutMs ?? (offline ? 5000 : withTurn ? 12000 : 8000));
     changed();
   });
 }

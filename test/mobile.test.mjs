@@ -8,7 +8,7 @@ const {payloadBytes,waitForCandidates,screenAwake,writableLane}=connection;
 const tick=()=>new Promise(r=>setImmediate(r));
 class Peer extends EventTarget {
   iceGatheringState='gathering';connectionState='new';sctp={maxMessageSize:16384};
-  getConfiguration(){return {iceServers:[]};}
+  getConfiguration(){return this.config||{iceServers:[]};}
 }
 test('mobile SCTP framing includes header and respects smaller negotiated limits',()=>{
   for(const limit of [0,Infinity,65536,16384,1024]){
@@ -51,7 +51,7 @@ function harness(){
   const elements=new Map(),peers=[],channels=[],network=[];
   const el=id=>{if(!elements.has(id))elements.set(id,{value:'',checked:false,textContent:'',innerHTML:'',classList:{add(){},remove(){},toggle(){},contains(){return true;}},getContext(){return {};},play:async()=>{},srcObject:null});return elements.get(id);};
   class RTC extends Peer {
-    constructor(){super();peers.push(this);}
+    constructor(config){super();this.config=config;peers.push(this);}
     createDataChannel(){const ch=Object.assign(new EventTarget(),{readyState:'connecting',bufferedAmount:0,close(){this.readyState='closed';},send(v){channels.push(v);}});return ch;}
     async createOffer(){return {type:'offer',sdp:'test'};}
     async setLocalDescription(sdp){this.localDescription=sdp;}
@@ -62,7 +62,7 @@ function harness(){
     RTCPeerConnection:RTC,packWithRelay:()=> 'QD1|test',packLegacy(){},unpackLegacy(){},unpackWithRelay(){},kindWithRelay(){},qr_svg:s=>s,b64u:b=>Buffer.from(b).toString('base64url'),
     closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
-  runInNewContext(appSource+`;globalThis.api={startHost,reset,startScan,sendAll,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},state:()=>({pc,dc,myLink,autoPeer}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={startHost,startLocalTransfer,reset,startScan,sendAll,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},state:()=>({pc,dc,myLink,autoPeer}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
 test('cancel during ICE gathering never resurrects QR/listener; offline QR makes no external connection',async()=>{
@@ -119,4 +119,30 @@ test('failed ICE during an accepted transfer preserves remembered-peer auto reco
   h.api.remember();peer.connectionState='failed';peer.onconnectionstatechange();
   assert.equal(h.api.state().pc,null);assert.equal(h.api.state().autoPeer,'saved-phone');
   h.api.stopAuto();
+});
+
+
+test('hotspot photo/video entry forces local ICE and an offline app-camera QR, without external listeners',async()=>{
+  const h=harness();
+  h.el('o-turn-url').value='turns:approved.example:443?transport=tcp';h.el('o-turn-user').value='user';h.el('o-turn-pass').value='password';h.el('o-turn-only').checked=true;
+  const task=h.api.startLocalTransfer('host');await tick();const peer=h.peers[0];
+  assert.equal(h.el('o-nonet').checked,true);assert.equal(peer.getConfiguration().iceServers.length,0);
+  peer.iceGatheringState='complete';peer.dispatchEvent(new Event('icegatheringstatechange'));await task;
+  assert.equal(h.network.length,0);assert.match(h.el('show-qr').innerHTML,/^#c=/);assert.match(h.el('show-qr').innerHTML,/&n=1$/);assert.ok(!h.el('show-qr').innerHTML.includes('&k='));h.api.reset();
+});
+test('large P2P video resumes from receiver offset across read slices with exact bytes and whole-file hash',async()=>{
+  const h=harness(),core=await load('../docs/pkg/qrdrop_core.js');core.initSync({module:await readFile(new URL('../docs/pkg/qrdrop_core_bg.wasm',import.meta.url))});h.context.Hasher=core.Hasher;
+  const data=Buffer.alloc(6*1024*1024+517);for(let i=0;i<data.length;i++)data[i]=i%251;
+  const file=new File([data],'video.mp4');file._ui={prog(){},wait(){},err(m){throw Error(m);}};
+  const files=[file];files.batch=93;const start=700003,restored=Buffer.from(data);restored.fill(0,start);
+  let received=0,done;
+  const channel={readyState:'open',bufferedAmount:0,send:packet=>{
+    if(typeof packet==='string'){done=JSON.parse(packet);return;}
+    const view=new DataView(packet.buffer),offset=view.getFloat64(8);
+    assert.ok(offset>=start);assert.ok(packet.byteLength<=16384);assert.equal(view.getUint32(0),93);
+    restored.set(packet.subarray(16),offset);received+=packet.byteLength-16;
+  }};
+  h.api.transfer({sctp:{maxMessageSize:16384}},channel,files);await h.api.sendAll({0:start});
+  assert.equal(received,data.length-start);assert.deepEqual(restored,data);
+  const hasher=new core.Hasher();hasher.update(data);assert.equal(done.hash,hasher.finalize_hex());hasher.free();
 });
