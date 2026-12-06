@@ -64,7 +64,7 @@ function harness(){
     RTCPeerConnection:RTC,packWithRelay:()=> 'QD1|test',packLegacy(){},kindLegacy(){},unpackLegacy(){},unpackWithRelay(){},kindWithRelay(){},qr_svg:s=>s,b64u:b=>Buffer.from(b).toString('base64url'),unb64u:s=>new Uint8Array(Buffer.from(s,'base64url')),
     myId:()=> 'test-id',myName:()=> 'Test phone',closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
-  runInNewContext(appSource+`;globalThis.api={startHost,startLocalTransfer,startOnlineTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,reset,startScan,sendAll,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},state:()=>({pc,dc,myLink,autoPeer,lastAttempt}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={startHost,startLocalTransfer,startOnlineTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,sendAll,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},state:()=>({pc,dc,myLink,autoPeer,lastAttempt}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
 test('cancel during ICE gathering never resurrects QR/listener; offline QR makes no external connection',async()=>{
