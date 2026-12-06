@@ -15,5 +15,5 @@ test('published offline asset list and module imports resolve under the project 
     }
   }
   const html=await readFile(new URL('index.html',root),'utf8');
-  assert.match(html,/2026\.12\.06\.5/);assert.match(html,/<script type="module" src="app.js"><\/script>/);
+  assert.match(html,/2026\.12\.06\.6/);assert.match(html,/<script type="module" src="app.js"><\/script>/);
 });

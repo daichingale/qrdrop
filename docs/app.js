@@ -1,5 +1,5 @@
 import { initOptical } from './optical.js';
-import { payloadBytes, writableLane, waitForCandidates, screenAwake, candidateSummary, connectionDiagnosis } from './connection.js';
+import { payloadBytes, writableLane, waitForCandidates, screenAwake, candidateSummary, connectionDiagnosis, automaticConnectionPlan } from './connection.js';
 import { initHttpsTransfer } from './https-transfer.js';
 import { packWithRelay, unpackWithRelay, kindWithRelay } from './ice.js';
 import init, { pack_sdp as packLegacy, unpack_sdp as unpackLegacy, packed_kind as kindLegacy, safety_code, qr_svg, qr_decode_rgba, Hasher } from './pkg/qrdrop_core.js';
@@ -20,7 +20,7 @@ const LOW = 1 * 1024 * 1024;      // per-lane: resume below this
 const HDR = 16;                   // chunk header: u32 batch id + u32 file index + f64 byte offset
 let LANES = 4;                    // parallel connections opened (1 = main only)
 let ACTIVE = 0;                   // lanes actually used for data (0 = all); tuned automatically per device pair
-let onlineRequested = false;
+let onlineRequested = false, manualLocalOnly = false, automaticSelection = true, selectionGeneration = 0;
 const noNet = () => $('o-nonet').checked || (!onlineRequested && navigator.onLine === false);
 const pack_sdp = (sdp, offer) => packWithRelay(sdp, offer, packLegacy);
 const unpack_sdp = code => unpackWithRelay(code, unpackLegacy);
@@ -72,6 +72,7 @@ function rtcConfig() {
 const connectionAdvice = () => noNet() ? 'インターネットなしの直接接続に失敗しました。同じWi-Fi・テザリングへの接続を確認してください。Wi-Fiも使わない場合は「QRだけで送る」を使ってください。' : '接続できませんでした。端末間通信が制限されている場合は、許可済みTURN・HTTPS転送、または小さいデータ向けの「QRだけで送る」を利用してください。';
 function connectionFailed(dropped = false) {
   const local = noNet();if(pc) updateConnectionDiagnosis(pc,'failed');reset(connectionAdvice(), dropped);
+  $('auto-help').hidden=false;
   if (!local) $('https-transfer').open = true;
 }
 let connectTimer;
@@ -100,6 +101,7 @@ function updateConnectionDiagnosis(p, stage) {
 function retryConnection() {
   if(!lastAttempt)return;
   const attempt={...lastAttempt};
+  if(attempt.automatic)return startAutomaticTransfer(attempt.side);
   return attempt.local ? startLocalTransfer(attempt.side) : startOnlineTransfer(attempt.side);
 }
 
@@ -140,7 +142,28 @@ function wireChannel(ch) {
   dc.onclose = () => { if (ch === dc) reset('切断されました。受信済みの部分は保存されているので、もう一度つなぐと続きから送れます。', true); };
 }
 
+async function probeAppNetwork() {
+  // HEAD bypasses the GET-only offline cache. Only the existing app origin is contacted.
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),1500);
+  try {const response=await fetch(new URL('manifest.webmanifest',location.origin+location.pathname),{method:'HEAD',cache:'no-store',credentials:'same-origin',redirect:'error',signal:controller.signal});return response.status>=100&&response.status<=599;}catch{return false;}finally{clearTimeout(timer);}
+}
+async function startAutomaticTransfer(side) {
+  stopAuto();if(pc)reset();stopRelay();stopPeerListen();
+  const ticket=++selectionGeneration;
+  automaticSelection=true;
+  $('auto-status').textContent='接続環境を確認しています…';
+  const plan=await automaticConnectionPlan({localOnly:manualLocalOnly,onlineHint:navigator.onLine,probe:probeAppNetwork});
+  if(ticket!==selectionGeneration)return;
+  $('o-nonet').checked=manualLocalOnly;onlineRequested=!plan.local;
+  $('auto-status').textContent=plan.local?'近くの端末への直接接続を試します。自動返信が届かない場合は、相手の返信QRを読み取ってください。':'使える接続経路を自動で試します。自動返信が届かない場合は、相手の返信QRを読み取ってください。';
+  $('auto-help').hidden=true;$('e-core').classList.add('hidden');
+  if(side==='host')return startHost();
+  if(side==='guest')return startScan('offer');
+  throw Error('操作が不正です。');
+}
+
 async function startLocalTransfer(side) {
+  selectionGeneration++;automaticSelection=false;manualLocalOnly=true;
   onlineRequested=false;
   stopAuto();
   $('o-nonet').checked = true;
@@ -153,6 +176,7 @@ async function startLocalTransfer(side) {
 }
 
 async function startOnlineTransfer(side) {
+  selectionGeneration++;automaticSelection=false;manualLocalOnly=false;
   onlineRequested=true;$('o-nonet').checked=false;stopAuto();
   if(pc)reset();stopRelay();stopPeerListen();
   if(side==='host')return startHost();
@@ -162,7 +186,7 @@ async function startOnlineTransfer(side) {
 
 async function startHost() {
   if (pc) reset();
-  lastAttempt={side:'host',local:noNet()};
+  lastAttempt={side:'host',local:noNet(),automatic:automaticSelection};
   role = 'host'; viaPeer = null;
   LANES = Math.min(8, Math.max(1, Number($('o-lanes').value) || 4));
   const mine = pc = newPC();
@@ -170,7 +194,7 @@ async function startHost() {
   try {
     await mine.setLocalDescription(await mine.createOffer());
     if (pc !== mine) return;
-    showQR('<span class="step">1</span>このQRを相手のスマホで読み取る', noNet() ? '相手の「接続QRを読み取る（写真・動画）」で読み取ってください。両端末の画面を開いたまま接続します。' : '相手の「通常接続のQRを読み取る」で読み取ってください。両端末の画面を開いたまま接続します。', true);
+    showQR('<span class="step">1</span>このQRを相手のスマホで読み取る', '相手のQRDropで「受け取る」を押し、このQRを読み取ってください。接続後はどちらからも送れます。', true);
     $('show-status').textContent = '接続情報を準備中…';
     await gathered(mine);
     if (pc !== mine) return;
@@ -193,7 +217,7 @@ async function startHost() {
 // deliver(code): sends our answer back automatically (encrypted relay); returns when sent.
 // peerName: set when the offer came from a remembered device (no QR shown at all).
 async function acceptOffer(code, deliver, peerName) {
-  lastAttempt={side:'guest',local:noNet()};
+  lastAttempt={side:'guest',local:noNet(),automatic:automaticSelection};
   role = 'guest';
   const mine = pc = newPC();
   mine.ondatachannel = (e) => { if (pc === mine) wireChannel(e.channel); };
@@ -395,7 +419,7 @@ function stopPeerListen() { if (peerES) { peerES.close(); peerES = null; } }
 async function connectPeer(p, auto = false) {
   if (noNet()) { stopAuto(); info('インターネットなしでは名前による接続は使えません。両端末でQRを読み取って接続してください。'); return; }
   if (!auto) stopAuto();
-  lastAttempt={side:'host',local:false};
+  lastAttempt={side:'host',local:false,automatic:automaticSelection};
   if (pc) reset();
   $('e-core').classList.add('hidden');
   role = 'host'; viaPeer = p;
@@ -556,7 +580,7 @@ async function startScan(mode) {
   stopScan();
   const attempt = scanGeneration;
   scanMode = mode;
-  if(mode==='offer')lastAttempt={side:'guest',local:noNet()};
+  if(mode==='offer')lastAttempt={side:'guest',local:noNet(),automatic:automaticSelection};
   $('scan-title').textContent = mode === 'offer' ? '相手のQRを読み取る' : '相手に表示されたQRを読み取る';
   $('e-scan').classList.add('hidden');
   $('t-paste').value = '';
@@ -617,6 +641,10 @@ function stopScan() {
   $('cam').srcObject = null;
 }
 async function handleCode(raw) {
+  if(String(raw).trim().startsWith('QDO1|')){
+    if(scanMode!=='offer'||pc||!optical){scanErr('このQRは小さいデータを画面だけで渡すためのものです。「受け取る」から読み取ってください。');return false;}
+    try{await optical.receiveQr(String(raw).trim());return true;}catch(e){scanErr(e.message||'QRを読み取れませんでした。');return false;}
+  }
   const j = parseJoin(raw), txt = j.code;
   let kind;
   try { kind = packed_kind(txt); } catch { return false; }
@@ -628,7 +656,7 @@ async function handleCode(raw) {
   if (navigator.vibrate) navigator.vibrate(40);
   try {
     if (scanMode === 'offer') {
-      if(j.mode==='online' && $('o-nonet').checked){fail('相手は通常接続用QRです。ネットを使う接続へ切り替える場合は、ホームの「通常接続のQRを読み取る」を選び直してください。');return true;}
+      if(j.mode==='online' && $('o-nonet').checked){fail('外部通信を使わない設定が有効です。ネットを使う相手と接続する場合は、詳細設定でこの制限を解除してから「受け取る」を選び直してください。');return true;}
       if(j.mode){onlineRequested=j.mode==='online';$('o-nonet').checked=j.mode==='local';}
       viaPeer = null;
       await acceptOffer(txt, j.key && !noNet() ? (c) => relaySend(j.key, c) : null);
@@ -1048,9 +1076,10 @@ function sendPendingShare() {
 }
 
 // ------------------------------------------------------------------ lifecycle
-function fail(msg) { reset(msg); }
+function fail(msg) { reset(msg);if(msg)$('auto-help').hidden=false; }
 // dropped: the connection went away by itself (not the user pressing 切断)
 function reset(msg, dropped = false) {
+  selectionGeneration++;
   clearTimeout(connectTimer);clearTimeout(disconnectTimer);awake.release();
   const pid = peerInfo && peerInfo.id;
   const midRx = !!(inOffer && busy && inOffer.some((f) => f._ui && !f._fin));
@@ -1111,7 +1140,7 @@ function setupOfflineStatus() {
         new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('timeout')),5000);})
       ]);
       if(mine!==generation)return;
-      label.textContent = result?.ready && result?.version==='qrdrop-v14' ? 'この端末にオフライン起動用データを保存済みです。相手の端末でも確認してください。' : '最新版の保存が未完了です。オンラインで開き直して、もう一度確認してください。';
+      label.textContent = result?.ready && result?.version==='qrdrop-v15' ? 'この端末にオフライン起動用データを保存済みです。相手の端末でも確認してください。' : '最新版の保存が未完了です。オンラインで開き直して、もう一度確認してください。';
     } catch {if(mine===generation)label.textContent='保存を確認できませんでした。オンラインで開き直してから再確認してください。';}
     finally {expired=true;clearTimeout(timer);port?.close();}
   };
@@ -1134,7 +1163,7 @@ async function main() {
   try { $('o-remember').checked = localStorage.getItem('qd-remember') !== '0'; } catch {}
   $('o-remember').onchange = () => { try { localStorage.setItem('qd-remember', $('o-remember').checked ? '1' : '0'); } catch {} };
   initHttpsTransfer(qr_svg);
-  optical = initOptical(qr_svg, decodeFrom, {beforeCamera:stopScan, beforeUse:()=>{ $('o-nonet').checked=true;stopRelay();stopPeerListen();stopAuto(); }, activity:()=>awake.sync()});
+  optical = initOptical(qr_svg, decodeFrom, {beforeCamera:stopScan, beforeUse:()=>{ $('o-nonet').checked=true;stopRelay();stopPeerListen();stopAuto(); }, showIncoming:()=>{stopScan();show('home');$('advanced-options').open=true;}, activity:()=>awake.sync()});
   setupOfflineStatus();
   $('b-cloud-qr').onclick = () => {
     const out = $('cloud-qr'), status = $('cloud-status'); out.innerHTML = ''; status.textContent = '';
@@ -1148,10 +1177,9 @@ async function main() {
   $('o-cloud-url').oninput = () => { $('cloud-qr').innerHTML = ''; $('cloud-status').textContent = ''; };
   $('b-clear').onclick = async () => { await clearAll(); showUsage(); };
   refreshPeers();
-  $('b-local-host').onclick = () => startLocalTransfer('host').catch(e => fail(String(e.message || e)));
-  $('b-local-guest').onclick = () => startLocalTransfer('guest').catch(e => fail(String(e.message || e)));
-  $('b-host').onclick = () => startOnlineTransfer('host').catch(e=>fail(String(e.message||e)));
-  $('b-guest').onclick = () => startOnlineTransfer('guest').catch(e=>fail(String(e.message||e)));
+  $('b-host').onclick = () => startAutomaticTransfer('host').catch(e=>fail(String(e.message||e)));
+  $('b-guest').onclick = () => startAutomaticTransfer('guest').catch(e=>fail(String(e.message||e)));
+  $('o-nonet').onchange=()=>{manualLocalOnly=$('o-nonet').checked;onlineRequested=false;stopRelay();stopPeerListen();};
   $('b-retry-home').onclick = $('b-retry-show').onclick = () => Promise.resolve(retryConnection()).catch(e=>fail(String(e.message||e)));
   $('b-copy-diagnosis').onclick = () => navigator.clipboard.writeText($('diagnosis-text').textContent).catch(()=>{});
   $('b-scan-answer').onclick = () => startScan('answer');

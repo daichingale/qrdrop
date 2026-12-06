@@ -6,7 +6,7 @@ const source=await readFile(new URL('../docs/sw.js',import.meta.url),'utf8');
 function harness(){
   const handlers={},removed=[],storage=new Map();let network=0;
   const cache={match:async key=>storage.get(String(key)),addAll:async()=>{}};
-  const context={URL,Promise,console,location:{origin:'https://approved.example'},self:{registration:{scope:'https://approved.example/qrdrop/'},addEventListener:(name,fn)=>{handlers[name]=fn;},skipWaiting(){},clients:{claim(){}}},caches:{open:async()=>cache,keys:async()=>['qrdrop-v13','qrdrop-v14','another-app'],delete:async key=>{removed.push(key);return true;}},fetch:()=>{network++;return Promise.reject(Error('network unavailable'));}};
+  const context={URL,Promise,console,location:{origin:'https://approved.example'},self:{registration:{scope:'https://approved.example/qrdrop/'},addEventListener:(name,fn)=>{handlers[name]=fn;},skipWaiting(){},clients:{claim(){}}},caches:{open:async()=>cache,keys:async()=>['qrdrop-v14','qrdrop-v15','another-app'],delete:async key=>{removed.push(key);return true;}},fetch:()=>{network++;return Promise.reject(Error('network unavailable'));}};
   runInNewContext(source+';globalThis.assets=FILES;globalThis.version=C;',context);
   return {handlers,removed,storage,context,network:()=>network};
 }
@@ -31,5 +31,5 @@ test('service worker never caches API or external traffic and keeps unrelated ap
   for(const url of ['https://approved.example/api/https-transfer/status/id','https://other.example/optical.js']){
     let handled=false;h.handlers.fetch({request:{url,method:'GET'},respondWith:()=>{handled=true;}});assert.equal(handled,false);
   }
-  let promise;h.handlers.activate({waitUntil:p=>{promise=p;}});await promise;assert.deepEqual(h.removed,['qrdrop-v13']);
+  let promise;h.handlers.activate({waitUntil:p=>{promise=p;}});await promise;assert.deepEqual(h.removed,['qrdrop-v14']);
 });

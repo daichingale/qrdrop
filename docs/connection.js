@@ -1,3 +1,11 @@
+// A failed website probe alone does not prove that the device has no Internet.
+export async function automaticConnectionPlan({localOnly=false, onlineHint, probe=async()=>false}={}) {
+  if(localOnly)return {local:true,reason:'private'};
+  if(onlineHint!==false)return {local:false,reason:'available'};
+  let reachable=false;try{reachable=await probe();}catch{}
+  return reachable?{local:false,reason:'reachable'}:{local:true,reason:'offline'};
+}
+
 // Conservative framing works across mobile SCTP implementations, including the header.
 export function payloadBytes(peer, header = 16) {
   const limit = peer?.sctp?.maxMessageSize;
