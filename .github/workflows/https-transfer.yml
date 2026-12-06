@@ -18,4 +18,4 @@ jobs:
       - run: node --input-type=module --check < docs/ice.js
       - run: node --input-type=module --check < docs/https-transfer.js
       - run: node --check docs/sw.js
-      - run: node --test test/https-transfer.test.mjs test/https-client.test.mjs
+      - run: node --test test/*.test.mjs

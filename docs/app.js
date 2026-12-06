@@ -61,8 +61,10 @@ function rtcConfig() {
   return { iceServers, iceTransportPolicy: turn && $('o-turn-only').checked ? 'relay' : 'all' };
 }
 const connectionAdvice = () => '接続できませんでした。端末間通信が制限されている場合は、詳細設定の許可済みTURN中継、またはHTTPSファイル転送を利用してください。';
+let connectTimer;
 function connectionTimeout(p) {
-  setTimeout(() => { if (pc === p && dc?.readyState !== 'open' && p.remoteDescription) { fail(connectionAdvice()); $('https-transfer').open = true; } }, 40000);
+  clearTimeout(connectTimer);
+  connectTimer = setTimeout(() => { if (pc === p && dc?.readyState !== 'open' && p.remoteDescription) { fail(connectionAdvice()); $('https-transfer').open = true; } }, 40000);
 }
 async function showRoute(p) {
   try {
@@ -79,6 +81,9 @@ async function showRoute(p) {
 // ------------------------------------------------------------------ WebRTC setup
 function newPC() {
   const p = new RTCPeerConnection(rtcConfig());
+  p.onicecandidateerror = e => {
+    if (p === pc && dc?.readyState !== 'open') $('show-status').textContent = `接続候補の取得に失敗しました（ICE ${e.errorCode}）。TURNの稼働・認証・管理者の通信許可を確認してください。返信QRでの接続も試せます。`;
+  };
   p.onconnectionstatechange = () => {
     const s = p.connectionState;
     if (s === 'failed' && p === pc) { fail(connectionAdvice()); $('https-transfer').open = true; }
@@ -345,6 +350,7 @@ async function connectPeer(p, auto = false) {
 }
 
 async function onConnected() {
+  clearTimeout(connectTimer);
   stopScan(); stopRelay(); stopPeerListen(); clearTimeout(inviteTimer); invite = null;
   try { $('safety').textContent = safety_code(pc.localDescription.sdp, pc.remoteDescription.sdp); } catch { $('safety').textContent = '---'; }
   $('peer-name').textContent = viaPeer ? `${viaPeer.name}と接続中` : '接続中';
@@ -963,6 +969,7 @@ function sendPendingShare() {
 function fail(msg) { reset(msg); }
 // dropped: the connection went away by itself (not the user pressing 切断)
 function reset(msg, dropped = false) {
+  clearTimeout(connectTimer);
   const pid = peerInfo && peerInfo.id;
   const midRx = !!(inOffer && busy && inOffer.some((f) => f._ui && !f._fin));
   stopScan(); stopRelay(); clearTimeout(inviteTimer); invite = null; relayKey = null; myLink = '';

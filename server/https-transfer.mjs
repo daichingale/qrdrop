@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'../docs');
 const MAX=32*1024*1024+8192, CAP=256*1024*1024, TTL=3600000, MAX_ACTIVE=4;
 const ID=/^[a-f0-9]{48}$/;
+const CHUNK=1024*1024;
 const hash=v=>createHash('sha256').update(v).digest();
 const equal=(a,b)=>timingSafeEqual(hash(a),hash(b));
 const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.wasm':'application/wasm','.png':'image/png','.svg':'image/svg+xml','.webmanifest':'application/manifest+json'};
@@ -16,6 +17,7 @@ export async function createTransferServer({dir,origin,token,ttl=TTL,cap=CAP}){
   await fs.mkdir(dir,{recursive:true,mode:0o700});
   const root=resolve(dir);
   let active=0,reserved=0;
+  const sessions=new Map();
   const pathFor=id=>resolve(root,id+'.enc');
   const purge=async()=>{
     let total=0;
@@ -26,13 +28,14 @@ export async function createTransferServer({dir,origin,token,ttl=TTL,cap=CAP}){
     }
     return total;
   };
-  // This process owns the directory; orphaned partial uploads are never served.
+  // Partial sessions live only in this process and expire from creation, never from retry.
   for(const n of await fs.readdir(root))if(/^[a-f0-9]{48}\.tmp$/.test(n))await fs.unlink(resolve(root,n));
   await purge();
   let stored=await purge();
   let lock=Promise.resolve();
   function exclusive(fn){const next=lock.then(fn);lock=next.catch(()=>{});return next;}
-  const timer=setInterval(()=>exclusive(async()=>{stored=await purge();}).catch(()=>{}),30000);timer.unref();
+  async function expireSessions(){for(const [id,s] of sessions)if(Date.now()>=s.expiresAt){await fs.unlink(s.path).catch(e=>{if(e.code!=='ENOENT')throw e;});reserved-=s.size;sessions.delete(id);}}
+  const timer=setInterval(()=>exclusive(async()=>{await expireSessions();stored=await purge();}).catch(()=>{}),30000);timer.unref();
   const server=http.createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store, max-age=0');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('X-Frame-Options','DENY');
@@ -56,6 +59,66 @@ export async function createTransferServer({dir,origin,token,ttl=TTL,cap=CAP}){
       if(!p.startsWith(prefix))return reply(res,404);
       const action=p.slice(prefix.length);
       const authenticated=()=>equal(String(req.headers['x-qrdrop-upload-key']||''),token);
+      if(action==='config'){
+        res.setHeader('Content-Type','application/json');
+        return res.end(JSON.stringify({protocol:'qrdrop-https-v2',maxBytes:MAX,chunkBytes:CHUNK,ttlMs:ttl}));
+      }
+      if(action==='start'){
+        if(!authenticated())return reply(res,401);
+        const size=Number(req.headers['x-qrdrop-size']);
+        if(!Number.isSafeInteger(size)||size<32||size>MAX)return reply(res,413);
+        return await exclusive(async()=>{
+          await expireSessions();stored=await purge();
+          if(sessions.size>=MAX_ACTIVE)return reply(res,429);
+          if(stored+reserved+size>cap)return reply(res,507);
+          const id=randomBytes(24).toString('hex'),path=resolve(root,id+'.tmp'),expiresAt=Date.now()+ttl;
+          await fs.writeFile(path,'',{flag:'wx',mode:0o600});
+          sessions.set(id,{size,path,offset:0,expiresAt});reserved+=size;
+          res.setHeader('Content-Type','application/json');res.statusCode=201;res.end(JSON.stringify({id,expiresAt}));
+        });
+      }
+      const [operation,sessionId]=action.split('/');
+      if(['status','chunk','finish'].includes(operation)&&action.split('/').length===2&&ID.test(sessionId)){
+        if(!authenticated())return reply(res,401);
+        if(active>=MAX_ACTIVE)return reply(res,429);
+        active++;
+        try{
+          // Buffer at most one bounded chunk before entering the mutation lock.
+          const chunks=[];let received=0;
+          if(operation==='chunk'){
+            const len=Number(req.headers['content-length']);
+            if(!Number.isSafeInteger(len)||len<1||len>CHUNK)return reply(res,413);
+            for await(const chunk of req){received+=chunk.length;if(received>len)return reply(res,413);chunks.push(chunk);}
+            if(received!==len)return reply(res,400);
+          }
+          return await exclusive(async()=>{
+            await expireSessions();const s=sessions.get(sessionId);
+            if(!s){
+              if(operation!=='chunk'){
+                const stat=await fs.stat(pathFor(sessionId)).catch(()=>null);
+                if(stat&&Date.now()-stat.mtimeMs<ttl){res.setHeader('Content-Type','application/json');return res.end(JSON.stringify({id:sessionId,offset:stat.size,size:stat.size,complete:true,expiresAt:stat.mtimeMs+ttl}));}
+              }
+              return reply(res,404,'Session expired or server restarted');
+            }
+            if(operation==='chunk'){
+              const offset=Number(req.headers['x-qrdrop-offset']);
+              if(!Number.isSafeInteger(offset)||offset!==s.offset)return reply(res,409,'Offset mismatch');
+              if(s.offset+received>s.size)return reply(res,413);
+              // Roll back a partial filesystem write before allowing another retry.
+              try{await fs.appendFile(s.path,Buffer.concat(chunks));}
+              catch(e){await fs.truncate(s.path,s.offset);throw e;}
+              s.offset+=received;
+            }
+            if(operation==='finish'){
+              if(s.offset!==s.size)return reply(res,409,'Incomplete upload');
+              const created=new Date(s.expiresAt-ttl);await fs.utimes(s.path,created,created);
+              await fs.rename(s.path,pathFor(sessionId));
+              reserved-=s.size;stored+=s.size;sessions.delete(sessionId);
+            }
+            res.setHeader('Content-Type','application/json');res.end(JSON.stringify({id:sessionId,offset:s.offset,size:s.size,expiresAt:s.expiresAt}));
+          });
+        }finally{active--;}
+      }
       if(action==='upload'){
         if(!authenticated())return reply(res,401);
         if(req.headers['content-type']!=='application/octet-stream')return reply(res,415);
@@ -85,7 +148,7 @@ export async function createTransferServer({dir,origin,token,ttl=TTL,cap=CAP}){
       const file=pathFor(id);
       if(op==='revoke'){
         if(!authenticated())return reply(res,401);
-        await exclusive(async()=>{await fs.unlink(file).catch(e=>{if(e.code!=='ENOENT')throw e;});stored=await purge();});
+        await exclusive(async()=>{const s=sessions.get(id);if(s){await fs.unlink(s.path).catch(e=>{if(e.code!=='ENOENT')throw e;});reserved-=s.size;sessions.delete(id);}await fs.unlink(file).catch(e=>{if(e.code!=='ENOENT')throw e;});stored=await purge();});
         return reply(res,204);
       }
       if(op==='download'){
@@ -93,8 +156,11 @@ export async function createTransferServer({dir,origin,token,ttl=TTL,cap=CAP}){
         try{
           const s=await f.stat();
           if(Date.now()-s.mtimeMs>=ttl){await f.close();return reply(res,404);}
-          res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':s.size,'Content-Disposition':'attachment; filename="encrypted.bin"'});
-          const stream=f.createReadStream();stream.on('error',()=>res.destroy());res.on('close',()=>stream.destroy());stream.pipe(res);return;
+          const offset=Number(req.headers['x-qrdrop-offset']||0),length=Math.min(CHUNK,s.size-offset);
+          const partial=req.headers['x-qrdrop-offset']!==undefined;
+          if(partial&&(!Number.isSafeInteger(offset)||offset<0||offset>=s.size)){await f.close();return reply(res,416);}
+          res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':partial?length:s.size,'X-QRDrop-Size':s.size,'Content-Disposition':'attachment; filename="encrypted.bin"'});
+          const stream=f.createReadStream(partial?{start:offset,end:offset+length-1}:{});stream.on('error',()=>res.destroy());res.on('close',()=>stream.destroy());stream.pipe(res);return;
         }catch(e){await f.close().catch(()=>{});throw e;}
       }
       return reply(res,404);

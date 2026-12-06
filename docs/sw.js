@@ -1,5 +1,5 @@
 // Offline cache (so the app opens on a hotspot with no internet) + Android share-menu target.
-const C = 'qrdrop-v8';
+const C = 'qrdrop-v9';
 const FILES = ['./', 'index.html', 'app.js', 'ice.js', 'https-transfer.js', 'store.js', 'peers.js', 'sink-worker.js', 'pkg/qrdrop_core.js', 'pkg/qrdrop_core_bg.wasm',
   'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(C).then((c) => c.addAll(FILES))); self.skipWaiting(); });
