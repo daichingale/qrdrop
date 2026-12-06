@@ -59,12 +59,12 @@ function harness(){
     async setLocalDescription(sdp){this.localDescription=sdp;}
     close(){this.connectionState='closed';this.dispatchEvent(new Event('connectionstatechange'));}
   }
-  const context={...connection,console,TextEncoder,TextDecoder,URL,URLSearchParams,crypto,Uint8Array,DataView,Blob,File,Map,Set,Promise,performance,setTimeout,clearTimeout,
+  const context={...connection,console,AbortController,TextEncoder,TextDecoder,URL,URLSearchParams,crypto,Uint8Array,DataView,Blob,File,Map,Set,Promise,performance,setTimeout,clearTimeout,
     navigator:{userAgent:'Android',onLine:true,mediaDevices:{}},document:{hidden:false,getElementById:el,createElement:()=>el('canvas')},window:{scrollTo(){}},matchMedia:()=>({matches:false}),location:{origin:'https://approved.example',pathname:'/',hostname:'approved.example'},
     RTCPeerConnection:RTC,packWithRelay:()=> 'QD1|test',packLegacy(){},kindLegacy(){},unpackLegacy(){},unpackWithRelay(){},kindWithRelay(){},qr_svg:s=>s,b64u:b=>Buffer.from(b).toString('base64url'),unb64u:s=>new Uint8Array(Buffer.from(s,'base64url')),
     myId:()=> 'test-id',myName:()=> 'Test phone',closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
-  runInNewContext(appSource+`;globalThis.api={startHost,startLocalTransfer,startOnlineTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,sendAll,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},state:()=>({pc,dc,myLink,autoPeer,lastAttempt}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={startHost,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,sendAll,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{manualLocalOnly=true;$('o-nonet').checked=true;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
 test('cancel during ICE gathering never resurrects QR/listener; offline QR makes no external connection',async()=>{
@@ -215,4 +215,37 @@ test('remembered-peer call updates QR retry role without starting stale guest mo
   const pending=h.api.connectPeer({id:'other-phone',name:'Other phone'});await tick();
   assert.equal(h.api.state().lastAttempt.side,'host');assert.equal(h.api.state().lastAttempt.local,false);
   h.api.reset();await pending;
+});
+
+
+test('automatic plan respects external-traffic restriction and uses a probe only for a negative hint',async()=>{
+  let calls=0;const probe=async()=>{calls++;return true;};
+  assert.equal((await connection.automaticConnectionPlan({localOnly:true,onlineHint:true,probe})).local,true);assert.equal(calls,0);
+  assert.equal((await connection.automaticConnectionPlan({onlineHint:true,probe})).local,false);assert.equal(calls,0);
+  assert.equal((await connection.automaticConnectionPlan({onlineHint:false,probe})).local,false);assert.equal(calls,1);
+  assert.equal((await connection.automaticConnectionPlan({onlineHint:false,probe:async()=>false})).local,true);
+});
+test('automatic entry clears protocol-derived local state and retries with fresh environment detection',async()=>{
+  const h=harness();h.el('o-nonet').checked=true;h.context.navigator.onLine=true;
+  const pending=h.api.startAutomaticTransfer('host');await tick();let peer=h.peers[0];assert.equal(peer.getConfiguration().iceServers.length,2);
+  peer.iceGatheringState='complete';peer.dispatchEvent(new Event('icegatheringstatechange'));await pending;assert.equal(h.api.state().lastAttempt.automatic,true);
+  h.context.navigator.onLine=false;h.context.fetch=async()=>{throw Error('offline');};
+  const retry=h.api.retryConnection();await tick();peer=h.peers[1];assert.equal(peer.getConfiguration().iceServers.length,0);
+  peer.iceGatheringState='complete';peer.dispatchEvent(new Event('icegatheringstatechange'));await retry;h.api.reset();
+});
+test('cancel during automatic reachability probe cannot create a late peer',async()=>{
+  const h=harness();let resolve;h.context.navigator.onLine=false;h.context.AbortController=AbortController;
+  h.context.fetch=()=>new Promise(r=>{resolve=r;});
+  const pending=h.api.startAutomaticTransfer('host');await tick();h.api.reset();resolve({ok:true});await pending;assert.equal(h.peers.length,0);
+});
+test('explicit local restriction in automatic mode makes no reachability or external request',async()=>{
+  const h=harness();h.api.setManualLocal();h.context.fetch=()=>{throw Error('must not run');};
+  const pending=h.api.startAutomaticTransfer('host');await tick();const peer=h.peers[0];assert.equal(peer.getConfiguration().iceServers.length,0);
+  peer.iceGatheringState='complete';peer.dispatchEvent(new Event('icegatheringstatechange'));await pending;assert.equal(h.network.length,0);h.api.reset();
+});
+
+test('automatic mode treats HTTP errors as reachability evidence rather than an offline signal',async()=>{
+  const h=harness();h.context.navigator.onLine=false;h.context.fetch=async()=>({ok:false,status:404});
+  const pending=h.api.startAutomaticTransfer('host');await tick();const peer=h.peers[0];assert.equal(peer.getConfiguration().iceServers.length,2);
+  peer.iceGatheringState='complete';peer.dispatchEvent(new Event('icegatheringstatechange'));await pending;h.api.reset();
 });

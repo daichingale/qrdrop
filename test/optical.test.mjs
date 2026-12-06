@@ -54,3 +54,15 @@ test('optical camera permission cancellation closes late stream without touching
     assert.equal(stops,1);assert.equal(uses,1);assert.equal(controller.active(),false);assert.equal(element('opt-video').srcObject,null);
   }finally{for(const [key,value]of Object.entries(old)){Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});}}
 });
+
+
+test('single optical QR detected by common receive flow decrypts without reopening camera',async()=>{
+  const encoded=await opticalFrames(new File(['automatic QR'],'message.txt'),{text:true});assert.equal(encoded.frames.length,1);
+  const old={document:globalThis.document,window:globalThis.window,navigator:globalThis.navigator};const nodes=new Map();let shown=0,cameraCalls=0;
+  const element=id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',hidden:false,value:'',classList:{add(){},remove(){}},addEventListener(){},removeAttribute(){},play:async()=>{},files:[]});return nodes.get(id);};
+  globalThis.document={getElementById:element,addEventListener(){}};globalThis.window={};Object.defineProperty(globalThis,'navigator',{configurable:true,value:{mediaDevices:{getUserMedia(){cameraCalls++;throw Error('not needed');}}}});
+  try{
+    const receiver=initOptical(()=>'',async()=>'',{showIncoming:()=>shown++});await receiver.receiveQr(encoded.frames[0]);
+    assert.equal(shown,1);assert.equal(cameraCalls,0);assert.equal(element('opt-output').value,'automatic QR');assert.match(element('opt-status').textContent,/受信完了/);element('opt-clear').onclick();
+  }finally{for(const [key,value]of Object.entries(old))Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});}
+});

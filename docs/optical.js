@@ -51,7 +51,7 @@ export async function finishOptical(state) {
   const name=meta.name.replace(/[/\\\u0000-\u001f\u007f]/g,'_').slice(0,240)||'download';
   return {name,blob:new Blob([data],{type:'application/octet-stream'}),text:meta.text?td.decode(data):null,safety:await safety(key,wire)};
 }
-export function initOptical(qrSvg,decode,{beforeCamera=()=>{},beforeUse=()=>{},activity=()=>{}}={}) {
+export function initOptical(qrSvg,decode,{beforeCamera=()=>{},beforeUse=()=>{},showIncoming=()=>{},activity=()=>{}}={}) {
   const $=id=>document.getElementById(id),panel=$('optical-transfer'),status=$('opt-status'),video=$('opt-video');
   let camera=null,timer=null,generation=0,frames=[],index=0,playing=false,state=null,saved=null,scanner=null;
   const say=t=>{status.textContent=t;};
@@ -74,10 +74,18 @@ export function initOptical(qrSvg,decode,{beforeCamera=()=>{},beforeUse=()=>{},a
   $('opt-pause').onclick=()=>{if(!frames.length)return;playing=!playing;if(playing)draw();buttons();cycle();activity();};
   for(const [id,step]of [['opt-prev',-1],['opt-next',1]])$(id).onclick=()=>{if(!frames.length)return;playing=false;clearTimeout(timer);timer=null;index=(index+step+frames.length)%frames.length;draw();buttons();activity();};
   $('opt-speed').onchange=cycle;
+  async function finishReception(run) {
+    const result=await finishOptical(state);if(run!==generation)return;stop();
+    saved=URL.createObjectURL(result.blob);const a=$('opt-save');a.href=saved;a.download=result.name;a.textContent=result.name+' を保存';a.classList.remove('hidden');
+    if(result.text!==null){$('opt-output').value=result.text;$('opt-output').hidden=false;}
+    say(`受信完了・確認番号：${result.safety}。送信側と一致することを確認して保存してください。`);
+  }
   $('opt-receive').onclick=async()=>{
     beforeUse();stop();const run=generation;clearSave();frames=[];$('opt-qr').innerHTML='';$('opt-number').textContent='';buttons();
     try{
-      beforeCamera();say('カメラの許可を確認しています…');
+      beforeCamera();
+      if(state&&state.parts.size===state.count){await finishReception(run);return;}
+      say('カメラの許可を確認しています…');
       const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:1280}},audio:false});
       if(run!==generation){stream.getTracks().forEach(t=>t.stop());return;}
       camera=stream;video.srcObject=stream;video.hidden=false;await video.play();if(run!==generation)return;activity();
@@ -95,10 +103,7 @@ export function initOptical(qrSvg,decode,{beforeCamera=()=>{},beforeUse=()=>{},a
               const missing=Array.from({length:state.count},(_,i)=>i).filter(i=>!state.parts.has(i)).slice(0,8).map(i=>i+1);
               say(`受信 ${received} / ${state.count} QR。${missing.length?'不足番号：'+missing.join(', ')+'。画面を映し続けてください。':'復号・整合性検査中…'}`);
               if(received===state.count){
-                const result=await finishOptical(state);if(run!==generation)return;stop();
-                saved=URL.createObjectURL(result.blob);const a=$('opt-save');a.href=saved;a.download=result.name;a.textContent=result.name+' を保存';a.classList.remove('hidden');
-                if(result.text!==null){$('opt-output').value=result.text;$('opt-output').hidden=false;}
-                say(`受信完了・確認番号：${result.safety}。送信側と一致することを確認して保存してください。`);return;
+                await finishReception(run);return;
               }
             }
           }
@@ -111,5 +116,5 @@ export function initOptical(qrSvg,decode,{beforeCamera=()=>{},beforeUse=()=>{},a
   $('opt-clear').onclick=()=>{stop();state=null;clearSave();$('opt-progress').value=0;say('受信を初期化しました。「カメラで受け取る」を押してください。');};
   panel.addEventListener('toggle',()=>{if(!panel.open)stop();else beforeUse();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
-  buttons();return {stop,active:()=>!!(camera||playing)};
+  buttons();return {stop,active:()=>!!(camera||playing),receiveQr:async code=>{state=collectOptical(state,code);showIncoming();panel.open=true;await $('opt-receive').onclick();}};
 }
