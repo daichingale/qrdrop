@@ -27,6 +27,37 @@ export function writableLane(lanes, high, timeoutMs = 30000) {
   });
 }
 
+export function candidateSummary(sdp = '') {
+  const result = {host:0,srflx:0,relay:0,tcp:0};
+  const seen = new Set();
+  for (const line of sdp.split(/\r?\n/)) {
+    const fields = line.trim().split(/\s+/);
+    if (!fields[0].startsWith('a=candidate:') || fields[1] !== '1' || fields[6] !== 'typ') continue;
+    const key = [fields[2].toLowerCase(),fields[4],fields[5],fields[7]].join('|');
+    if (seen.has(key)) continue;seen.add(key);
+    if (fields[2].toLowerCase() === 'tcp') result.tcp++;
+    else if (fields[2].toLowerCase() === 'udp' && ['host','srflx','relay'].includes(fields[7])) result[fields[7]]++;
+  }
+  return result;
+}
+
+export function connectionDiagnosis({local,remote,localOnly=false,stage='waiting',errors=[]}) {
+  const counts = c => `端末内 ${c.host} / 外部アドレス ${c.srflx} / 中継 ${c.relay}`;
+  const lines = [`モード：${localOnly?'同じWi-Fi・テザリング専用':'通常（同じ・異なるネットワーク）'}`,`本端末：${counts(local)}`];
+  if(remote)lines.push(`相手：${counts(remote)}`);
+  if(errors.length)lines.push('候補探索の通知：ICE '+[...new Set(errors)].filter(Number.isInteger).join(', '));
+  if(stage==='gathering')lines.push('候補を探索中です。一部の探索先で通知があっても、ほかの候補で接続できる場合があります。');
+  else if(stage==='connecting')lines.push('返信を受け取り、端末間で接続を確認中です。両端末の画面を開いたまま待ってください。');
+  else if(stage==='waiting')lines.push('相手の返信待ちです。自動返信が届かない場合は返信QRを読み取ってください。');
+  else if(stage==='connected')lines.push('端末間の接続が成立しました。');
+  else if(localOnly)lines.push('同じWi-Fi・テザリングに接続されているか確認し、新しいQRでつなぎ直してください。');
+  else if(!local.srflx&&!local.relay)lines.push('本端末で外部アドレス・中継候補を取得できていません。別ネットワークへの直接接続は難しい場合があります。STUNの利用許可、または許可済みTURN設定を確認してください。');
+  else lines.push('候補はありますが接続が成立していません。遅延・NAT・通信制限のどれかは、この結果だけでは断定できません。再試行、または管理者が許可した通信経路を確認してください。');
+  if(local.tcp)lines.push('TCP候補は現行QR形式の転送対象外です。UDPが禁止されている場合、許可済みTURNが必要になることがあります。');
+  lines.push('この診断にはIPアドレス・接続コード・認証情報・ファイル内容を含みません。');
+  return lines.join('\n');
+}
+
 // QR negotiation is not trickle ICE: wait for all candidates, not just the first STUN reply.
 export function waitForCandidates(peer, { offline = false, timeoutMs } = {}) {
   const withTurn = (peer.getConfiguration().iceServers || []).some(s =>
@@ -37,14 +68,14 @@ export function waitForCandidates(peer, { offline = false, timeoutMs } = {}) {
       clearTimeout(timer);
       peer.removeEventListener('icegatheringstatechange', changed);
       peer.removeEventListener('connectionstatechange', changed);
-      resolve();
+      resolve({complete:peer.iceGatheringState === 'complete', candidates:candidateSummary(peer.localDescription?.sdp)});
     };
     const changed = () => {
       if (peer.iceGatheringState === 'complete' || peer.connectionState === 'closed') finish();
     };
     peer.addEventListener('icegatheringstatechange', changed);
     peer.addEventListener('connectionstatechange', changed);
-    timer = setTimeout(finish, timeoutMs ?? (offline ? 5000 : withTurn ? 12000 : 8000));
+    timer = setTimeout(finish, timeoutMs ?? (offline ? 5000 : withTurn ? 20000 : 12000));
     changed();
   });
 }
