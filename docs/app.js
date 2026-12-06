@@ -90,7 +90,7 @@ function newPC() {
   };
   p.onconnectionstatechange = () => {
     const s = p.connectionState;
-    if (s === 'failed' && p === pc) { fail(connectionAdvice()); $('https-transfer').open = true; }
+    if (s === 'failed' && p === pc) { reset(connectionAdvice(), true); $('https-transfer').open = true; }
     if (s === 'connected' && p === pc) { clearTimeout(disconnectTimer); if (p === pc && dc?.readyState === 'open') showRoute(p); }
     if (s === 'closed' && p === pc) reset('接続が閉じられました。もう一度接続すると受信済み部分から再開できます。', true);
     if (s === 'disconnected' && p === pc) {

@@ -34,8 +34,9 @@ test('mobile background/foreground releases and reacquires wake lock without lea
   doc.hidden=true;await wake.sync();assert.equal(releases,1);
   doc.hidden=false;await wake.sync();assert.equal(calls,2);
   needed=false;await wake.sync();assert.equal(releases,2);
-  const pending=screenAwake({wakeLock:{request:()=>new Promise(r=>{resolve=r;})}},doc,()=>true);
-  const request=pending.sync();pending.release();resolve(sentinel());await request;assert.equal(releases,3);
+  let pendingNeeded=true;
+  const pending=screenAwake({wakeLock:{request:()=>new Promise(r=>{resolve=r;})}},doc,()=>pendingNeeded);
+  const request=pending.sync();pending.release();pendingNeeded=false;resolve(sentinel());await request;assert.equal(releases,3);
   await screenAwake({},doc,()=>true).sync();
 });
 test('backpressure resumes on drainage and rejects when all channels close or stall',async()=>{
@@ -61,7 +62,7 @@ function harness(){
     RTCPeerConnection:RTC,packWithRelay:()=> 'QD1|test',packLegacy(){},unpackLegacy(){},unpackWithRelay(){},kindWithRelay(){},qr_svg:s=>s,b64u:b=>Buffer.from(b).toString('base64url'),
     closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
-  runInNewContext(appSource+`;globalThis.api={startHost,reset,startScan,sendAll,acceptAnswer,state:()=>({pc,dc,myLink}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={startHost,reset,startScan,sendAll,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},state:()=>({pc,dc,myLink,autoPeer}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
 test('cancel during ICE gathering never resurrects QR/listener; offline QR makes no external connection',async()=>{
@@ -100,4 +101,22 @@ test('duplicate answer and late answer after cancellation never replace the acti
   h.api.transfer(peer,{readyState:'connecting',close(){}},[]);
   const first=h.api.acceptAnswer('answer');await h.api.acceptAnswer('answer');assert.equal(calls,1);
   h.api.reset();resolve();await first;assert.equal(h.api.state().pc,null);
+});
+
+
+test('rapid background/foreground during pending wake lock request reacquires once',async()=>{
+  const doc={hidden:false};let resolve,calls=0,releases=0;
+  const sentinel=()=>Object.assign(new EventTarget(),{release:async()=>{releases++;}});
+  const nav={wakeLock:{request:()=>{calls++;return calls===1?new Promise(r=>{resolve=r;}):Promise.resolve(sentinel());}}};
+  const wake=screenAwake(nav,doc,()=>true),first=wake.sync();
+  doc.hidden=true;await wake.sync();doc.hidden=false;await wake.sync();
+  resolve(sentinel());await first;
+  assert.equal(calls,2);assert.equal(releases,1);wake.release();assert.equal(releases,2);
+});
+test('failed ICE during an accepted transfer preserves remembered-peer auto reconnect',async()=>{
+  const h=harness(),task=h.api.startHost();await tick();const peer=h.peers[0];
+  peer.iceGatheringState='complete';peer.dispatchEvent(new Event('icegatheringstatechange'));await task;
+  h.api.remember();peer.connectionState='failed';peer.onconnectionstatechange();
+  assert.equal(h.api.state().pc,null);assert.equal(h.api.state().autoPeer,'saved-phone');
+  h.api.stopAuto();
 });

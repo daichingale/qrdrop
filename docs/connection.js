@@ -70,6 +70,7 @@ export function screenAwake(nav, doc, needed) {
       } catch { /* power saving, permission or unsupported platform: non-fatal */ }
     })();
     await pending; pending = null;
+    if (mine !== generation && !doc.hidden && needed()) await sync();
   };
   return { sync, release };
 }
