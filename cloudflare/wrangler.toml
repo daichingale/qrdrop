@@ -1,0 +1,16 @@
+name = "qrdrop-relay"
+main = "relay.mjs"
+compatibility_date = "2026-12-08"
+workers_dev = true
+preview_urls = false
+
+[vars]
+APP_ORIGIN = "https://daichingale.github.io"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "RelayRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelayRoom"]
