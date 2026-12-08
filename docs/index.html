@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://ntfy.sh; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://ntfy.sh https://*.workers.dev wss://*.workers.dev; style-src 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0f172a">
@@ -142,7 +142,7 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
 <main>
   <header>
     <img src="icon.svg" alt="">
-    <div><h1>QR<span>Drop</span></h1><p class="sub">スマホ同士をQRでつなぐ · 2026.12.06.6</p></div>
+    <div><h1>QR<span>Drop</span></h1><p class="sub">スマホ同士をQRでつなぐ · 2026.12.08.1</p></div>
   </header>
 
   <!-- HOME -->
@@ -221,6 +221,10 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
         <p id="https-status" class="status" role="status" aria-live="polite"></p>
       </div>
     </details>
+    <div id="worker-options" hidden>
+      <label class="opt"><span class="t">Cloudflare中継のみ<small>診断用。次の送信QRで直接通信を使わずに中継を確認します。</small></span><input type="checkbox" id="o-worker-only"></label>
+      <button id="b-worker-test" class="sec">中継先のHTTPS到達性を確認</button>
+    </div>
     <details class="card" id="turn-settings">
       <summary>詳細設定・学校Wi-Fi向け中継</summary>
       <label class="opt"><span class="t">外部通信を使わない（自動判定より優先）<small>同じWi-Fi・テザリング専用にします。オフ（標準）のときは、状況に応じて既存のSTUNサーバーで外部アドレス候補を探索します。中継を設定しない場合、ファイルは端末どうしで直接送ります</small></span><input type="checkbox" id="o-nonet"></label>
@@ -333,7 +337,7 @@ a.btn{display:block;text-align:center;text-decoration:none;font-weight:600;backg
     <button class="sec" id="b-close">切断する</button>
   </section>
 
-  <details class="card" id="connection-diagnostics" hidden><summary>接続診断（端末内だけで表示）</summary><pre id="diagnosis-text" style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px"></pre><button id="b-copy-diagnosis" class="sec">診断をコピー</button><p>コピーした内容は送信されません。必要な相手に自分で共有できます。学校の通信制限が原因とは、この診断だけでは断定できません。</p></details>
+  <details class="card" id="connection-diagnostics" hidden><summary>接続診断（端末内だけで表示）</summary><pre id="diagnosis-text" style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px"></pre><p id="worker-diagnosis" aria-live="polite"></p><button id="b-copy-diagnosis" class="sec">診断をコピー</button><p>コピーした内容は送信されません。必要な相手に自分で共有できます。学校の通信制限が原因とは、この診断だけでは断定できません。</p></details>
   <p class="foot">ファイルは端末どうしで直接・暗号化して送信。サーバーには保存されません。<br><a href="https://github.com/daichingale/qrdrop#仕組み">仕組みとソースコード</a></p>
 </main>
 <script type="module" src="app.js"></script>

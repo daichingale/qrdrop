@@ -1,3 +1,5 @@
+import { WORKER_ORIGIN } from './relay-config.js';
+import { relayKeys, RelayChannel, relayEndpoint, RELAY_LIMIT, DIRECT_WAIT_MS } from './worker-relay.js';
 import { initOptical } from './optical.js';
 import { payloadBytes, writableLane, waitForCandidates, screenAwake, candidateSummary, connectionDiagnosis, automaticConnectionPlan } from './connection.js';
 import { initHttpsTransfer } from './https-transfer.js';
@@ -35,9 +37,125 @@ let viaPeer = null;               // remembered device record, when connected by
 let resumeQueue = null;           // {peer, files}: files whose sending was interrupted
 
 let optical = null;
-const awake = screenAwake(navigator, document, () => !!(pc || stream || optical?.active()));
+const awake = screenAwake(navigator, document, () => !!(pc || dc || workerSession || stream || optical?.active()));
 let disconnectTimer, lastAttempt = null;
 let relayGeneration = 0;
+const workerOrigin = relayEndpoint(WORKER_ORIGIN, location.origin);
+let workerSession = null;
+
+function stopWorkerRelay() {
+  const session = workerSession;
+  workerSession = null;
+  if (!session) return;
+  clearTimeout(session.timer);
+  clearTimeout(session.expiry);
+  session.channel?.close();
+}
+
+function workerStatus(text) {
+  $('worker-diagnosis').textContent = text;
+  $('connection-diagnostics').hidden = false;
+}
+
+function closeDirect() {
+  const p = pc, d = dc;
+  pc = dc = null;
+  try { d?.close(); } catch {}
+  try { p?.close(); } catch {}
+}
+
+function activateWorkerRelay(session) {
+  if (workerSession !== session || session.channel.readyState === 'closed') return;
+  clearTimeout(session.timer);
+  clearTimeout(session.expiry);
+  closeDirect();
+  wireChannel(session.channel);
+  session.channel.activate();
+  if (session.channel.readyState !== 'open') return connectionFailed();
+  LANES = 1;
+  onConnected();
+}
+
+async function startWorkerRelay(secret, host) {
+  stopWorkerRelay();
+  const session = {host, code:null, paired:false, channel:null, chosen:false, bytes:0};
+  workerSession = session;
+  workerStatus('Cloudflare中継：接続を確認中');
+  const keys = await relayKeys(secret, host);
+  if (workerSession !== session) return null;
+  const endpoint = new URL('/v1/' + keys.roomId + '/' + (host ? 'host' : 'guest'), workerOrigin);
+  endpoint.protocol = endpoint.protocol === 'https:' ? 'wss:' : 'ws:';
+  const channel = session.channel = new RelayChannel(new WebSocket(endpoint), keys, {
+    status:workerStatus,
+    paired() {
+      if (workerSession !== session) return;
+      session.paired = true;
+      workerStatus('Cloudflare中継：相手を検出。直接接続を優先しています。');
+      return sendWorkerAnswer(session);
+    },
+    async signal(message) {
+      if (workerSession !== session) return;
+      if (host && message.t === 'answer' && !session.answer) {
+        if (typeof message.code !== 'string' || message.code.length > 12000) throw Error('Invalid answer');
+        session.answer = true;
+        if (message.code && pc) {
+          try { await acceptAnswer(message.code); } catch { workerStatus('WebRTC返信を使用できません。中継を試します。'); }
+        }
+        if (workerSession !== session) return;
+        const wait = message.code && pc && pc.connectionState !== 'failed' ? DIRECT_WAIT_MS : 0;
+        session.timer = setTimeout(async () => {
+          if (workerSession !== session || dc?.readyState === 'open') return;
+          session.chosen = true;
+          try {
+            await channel.sendSignal({t:'relay'});
+            activateWorkerRelay(session);
+          } catch { if (workerSession === session) connectionFailed(); }
+        }, wait);
+      } else if (!host && message.t === 'relay' && session.answer) {
+        session.chosen = true;
+        activateWorkerRelay(session);
+      }
+    },
+    closed(event) {
+      if (workerSession !== session || dc === channel) return;
+      stopWorkerRelay();
+      if (role === 'guest' && dc?.readyState === 'open') { onConnected(); return; }
+      workerStatus(event.code === 1008 ? 'Cloudflare中継：通信上限に達しました。' : 'Cloudflare中継：未接続。直接通信には返信QRを使用できます。');
+      if (!pc || session.chosen || pc.connectionState === 'failed') connectionFailed();
+    },
+  });
+  session.expiry = setTimeout(() => {
+    if (workerSession === session && dc !== channel) channel.close();
+  }, 180000);
+  return session;
+}
+
+function sendWorkerAnswer(session) {
+  if (!session.host && session.paired && session.code !== null && !session.answer) {
+    session.answer = true;
+    return session.channel.sendSignal({t:'answer', code:session.code});
+  }
+}
+
+async function acceptWorkerOffer(code, secret) {
+  role = 'guest';
+  lastAttempt = {side:'guest', local:false, automatic:automaticSelection};
+  const session = await startWorkerRelay(secret, false);
+  if (!session) return;
+  if (code !== '~') {
+    try { return await acceptOffer(code, null, null, session); }
+    catch {
+      if (workerSession !== session) throw Error('直接接続とCloudflare中継を開始できませんでした。');
+      closeDirect();
+    }
+  }
+  if (workerSession !== session) return;
+  showQR('Cloudflare中継に接続中…', '相手のQRDropを開いたままお待ちください。', false);
+  $('b-scan-answer').classList.add('hidden');
+  $('show-status').textContent = '暗号化された接続を準備中…';
+  session.code = '';
+  await sendWorkerAnswer(session);
+}
 
 // ------------------------------------------------------------------ views
 function show(v) {
@@ -115,7 +233,7 @@ function newPC() {
   };
   p.onconnectionstatechange = () => {
     const s = p.connectionState;
-    if (s === 'failed' && p === pc) { connectionFailed(true); }
+    if (s === 'failed' && p === pc && !workerSession) { connectionFailed(true); }
     if (s === 'connected' && p === pc) { clearTimeout(disconnectTimer); if (p === pc && dc?.readyState === 'open') showRoute(p); }
     if (s === 'closed' && p === pc) reset('接続が閉じられました。もう一度接続すると受信済み部分から再開できます。', true);
     if (s === 'disconnected' && p === pc) {
@@ -137,9 +255,16 @@ function wireChannel(ch) {
   dc = ch;
   dc.binaryType = 'arraybuffer';
   dc.bufferedAmountLowThreshold = LOW;
-  dc.onopen = () => { if (ch === dc) onConnected(); };
-  dc.onmessage = onMessage;
-  dc.onclose = () => { if (ch === dc) reset('切断されました。受信済みの部分は保存されているので、もう一度つなぐと続きから送れます。', true); };
+  dc.onopen = () => { if (ch === dc && (!workerSession || (role === 'host' && !workerSession.chosen))) onConnected(); };
+  dc.onmessage = (event) => {
+    if (ch !== dc) return;
+    if (workerSession && ch !== workerSession.channel && role === 'guest') {
+      // The first direct application message proves the host chose the RTC channel.
+      onConnected();
+    }
+    onMessage(event);
+  };
+  dc.onclose = () => { if (ch === dc && (!workerSession || ch === workerSession.channel)) reset('切断されました。受信済みの部分は保存されているので、もう一度つなぐと続きから送れます。', true); };
 }
 
 async function probeAppNetwork() {
@@ -148,7 +273,7 @@ async function probeAppNetwork() {
   try {const response=await fetch(new URL('manifest.webmanifest',location.origin+location.pathname),{method:'HEAD',cache:'no-store',credentials:'same-origin',redirect:'error',signal:controller.signal});return response.status>=100&&response.status<=599;}catch{return false;}finally{clearTimeout(timer);}
 }
 async function startAutomaticTransfer(side) {
-  stopAuto();if(pc)reset();stopRelay();stopPeerListen();
+  stopAuto();if(pc || dc || workerSession)reset();stopRelay();stopPeerListen();
   const ticket=++selectionGeneration;
   automaticSelection=true;
   $('auto-status').textContent='接続環境を確認しています…';
@@ -167,7 +292,7 @@ async function startLocalTransfer(side) {
   onlineRequested=false;
   stopAuto();
   $('o-nonet').checked = true;
-  if (pc) reset();
+  if (pc || dc || workerSession) reset();
   stopRelay();stopPeerListen();
   $('e-core').classList.add('hidden');
   if (side === 'host') return startHost();
@@ -178,45 +303,57 @@ async function startLocalTransfer(side) {
 async function startOnlineTransfer(side) {
   selectionGeneration++;automaticSelection=false;manualLocalOnly=false;
   onlineRequested=true;$('o-nonet').checked=false;stopAuto();
-  if(pc)reset();stopRelay();stopPeerListen();
+  if(pc || dc || workerSession)reset();stopRelay();stopPeerListen();
   if(side==='host')return startHost();
   if(side==='guest')return startScan('offer');
   throw Error('接続方法が不正です。');
 }
 
 async function startHost() {
-  if (pc) reset();
+  if (pc || dc || workerSession) reset();
   lastAttempt={side:'host',local:noNet(),automatic:automaticSelection};
   role = 'host'; viaPeer = null;
   LANES = Math.min(8, Math.max(1, Number($('o-lanes').value) || 4));
-  const mine = pc = newPC();
-  wireChannel(mine.createDataChannel('qd', { ordered: true }));
-  try {
-    await mine.setLocalDescription(await mine.createOffer());
-    if (pc !== mine) return;
-    showQR('<span class="step">1</span>このQRを相手のスマホで読み取る', '相手のQRDropで「受け取る」を押し、このQRを読み取ってください。接続後はどちらからも送れます。', true);
-    $('show-status').textContent = '接続情報を準備中…';
-    await gathered(mine);
-    if (pc !== mine) return;
-    try { myCode = pack_sdp(mine.localDescription.sdp, true); }
-    catch (e) { return fail('利用できる接続候補がありません。Wi-FiまたはTURN設定・管理者の許可状況を確認してください。'); }
-    relayKey = noNet() ? null : crypto.getRandomValues(new Uint8Array(16));
-    myLink = joinUrl(myCode, relayKey);
-    renderQR(noNet() ? '#c=' + encodeURIComponent(myCode) + '&n=1' : myLink);
-    $('show-status').textContent = '相手の読み取りを待っています…';
-    $('b-copy').textContent = '参加用リンクをコピー（メッセージで送る場合）';
-    $('b-scan-answer').classList.remove('hidden');
-    if (!relayKey) { $('show-status').textContent = '相手の返信QRを「返信QRを読み取る」で読んでください。'; return; }
-    relayListen(relayKey).catch(() => {
-    if (pc !== mine) return;
-    $('show-status').textContent = 'ネットにつながっていないため自動接続は使えません。相手に出たQRを下のボタンで読み取ってください。';
-    });
-  } catch(e) {if(pc===mine)throw e;}
+  const secret = !noNet() && workerOrigin ? crypto.getRandomValues(new Uint8Array(32)) : null;
+  const relayOnly = secret && $('o-worker-only').checked;
+  const ticket = selectionGeneration;
+  showQR('<span class="step">1</span>このQRを相手のスマホで読み取る', '接続後はどちらからも送れます。', true);
+  $('show-status').textContent = '接続情報を準備中…';
+  if (!relayOnly) {
+    try {
+      const mine = pc = newPC();
+      wireChannel(mine.createDataChannel('qd', { ordered: true }));
+      await mine.setLocalDescription(await mine.createOffer());
+      if (pc !== mine) return;
+      await gathered(mine);
+      if (pc !== mine) return;
+      myCode = pack_sdp(mine.localDescription.sdp, true);
+    } catch (error) {
+      if (ticket !== selectionGeneration) return;
+      if (!secret) return fail(error.message || '利用できる接続候補がありません。');
+      closeDirect();
+      myCode = '~';
+    }
+  } else myCode = '~';
+  if (ticket !== selectionGeneration) return;
+  if (secret) await startWorkerRelay(secret, true);
+  if (ticket !== selectionGeneration) return;
+  relayKey = noNet() || secret ? null : crypto.getRandomValues(new Uint8Array(16));
+  myLink = joinUrl(myCode, relayKey, secret);
+  renderQR(noNet() ? '#c=' + encodeURIComponent(myCode) + '&n=1' : myLink);
+  $('show-status').textContent = secret ? '相手の読み取りを待っています。直接接続できない場合は暗号化中継に切り替わります。' :
+    relayKey ? '相手の読み取りを待っています…' : '相手の返信QRを「返信QRを読み取る」で読んでください。';
+  $('b-copy').textContent = '参加用リンクをコピー（メッセージで送る場合）';
+  $('b-scan-answer').classList.toggle('hidden', myCode === '~');
+  if (relayKey) relayListen(relayKey).catch(() => {
+    if (ticket !== selectionGeneration || !pc) return;
+    $('show-status').textContent = '自動返信を受け取れません。相手に出た返信QRを読み取ってください。';
+  });
 }
 
 // deliver(code): sends our answer back automatically (encrypted relay); returns when sent.
 // peerName: set when the offer came from a remembered device (no QR shown at all).
-async function acceptOffer(code, deliver, peerName) {
+async function acceptOffer(code, deliver, peerName, session) {
   lastAttempt={side:'guest',local:noNet(),automatic:automaticSelection};
   role = 'guest';
   const mine = pc = newPC();
@@ -234,8 +371,19 @@ async function acceptOffer(code, deliver, peerName) {
   if (dc?.readyState === 'open') return;
   connectionTimeout(mine, 120000);
   try { myCode = pack_sdp(mine.localDescription.sdp, false); }
-  catch (e) { return fail('利用できる接続候補がありません。Wi-FiまたはTURN設定・管理者の許可状況を確認してください。'); }
+  catch (e) {
+    if (session) throw e;
+    return fail('利用できる接続候補がありません。Wi-FiまたはTURN設定・管理者の許可状況を確認してください。');
+  }
   myLink = myCode;
+  if (session) {
+    session.code = myCode;
+    sendWorkerAnswer(session)?.catch(() => session.channel.close());
+    renderQR(myCode);
+    $('show-desc').textContent = '直接接続を試しています。自動返信が使えないときは、相手にこの返信QRを読み取ってもらってください。';
+    $('show-status').textContent = '';
+    return;
+  }
   if (deliver) {
     try {
       await deliver(myCode);
@@ -276,8 +424,8 @@ function showQR(title, desc, withQR) {
 function renderQR(text) { $('show-qr').innerHTML = qr_svg(text); }
 
 // The code and the one-time key ride in the URL fragment (#…), which browsers never send to any server.
-function joinUrl(code, key) {
-  return location.origin + location.pathname + '#c=' + encodeURIComponent(code) + (key ? '&k=' + b64u(key) : '') + (noNet() ? '&n=1' : '&n=0');
+function joinUrl(code, key, secret) {
+  return location.origin + location.pathname + '#c=' + encodeURIComponent(code) + (key ? '&k=' + b64u(key) : '') + (noNet() ? '&n=1' : '&n=0') + (secret ? '&r=' + b64u(secret) : '');
 }
 function parseJoin(txt) {
   txt = String(txt || '').trim();
@@ -286,7 +434,13 @@ function parseJoin(txt) {
   const p = new URLSearchParams(txt.slice(i + 1));
   let key = null;
   try { const k = unb64u(p.get('k') || ''); if (k.length === 16) key = k; } catch {}
-  return { code: p.get('c') || '', key, nonet: p.get('n') === '1', mode:p.get('n')==='1'?'local':(p.get('n')==='0'||key)?'online':null };
+  let secret = null;
+  const encoded = p.get('r') || '';
+  if (/^[A-Za-z0-9_-]{43}$/.test(encoded)) {
+    const bytes = unb64u(encoded);
+    if (bytes.length === 32) secret = bytes;
+  }
+  return { secret, code: p.get('c') || '', key, nonet: p.get('n') === '1', mode:p.get('n')==='1'?'local':(p.get('n')==='0'||key)?'online':null };
 }
 
 // ------------------------------------------------------------------ encrypted relay for the reply
@@ -404,7 +558,7 @@ function peerListen() {
     if (o.k === 'offer') {
       if (dc && dc.readyState === 'open') return;            // busy with another connection
       if (invite && invite.peer === p.id && myId() < p.id) return;   // both called at once: keep ours
-      if (pc) reset();
+      if (pc || dc || workerSession) reset();
       viaPeer = p;
       if (o.nn) $('o-nonet').checked = true;
       const deliver = async (code) => relayPost(p.topic, await seal(p.key, { k: 'answer', from: myId(), n: o.n, ts: Date.now(), code }));
@@ -420,7 +574,7 @@ async function connectPeer(p, auto = false) {
   if (noNet()) { stopAuto(); info('インターネットなしでは名前による接続は使えません。両端末でQRを読み取って接続してください。'); return; }
   if (!auto) stopAuto();
   lastAttempt={side:'host',local:false,automatic:automaticSelection};
-  if (pc) reset();
+  if (pc || dc || workerSession) reset();
   $('e-core').classList.add('hidden');
   role = 'host'; viaPeer = p;
   LANES = Math.min(8, Math.max(1, Number($('o-lanes').value) || 4));
@@ -449,17 +603,29 @@ async function connectPeer(p, auto = false) {
 }
 
 async function onConnected() {
+  const relay = workerSession?.channel === dc ? workerSession : null;
+  if (!relay) {
+    const attemptedRelay = !!workerSession;
+    stopWorkerRelay();
+    if (attemptedRelay) workerStatus('Cloudflare中継：直接接続が成立したためファイル転送には使いません。');
+  }
   clearTimeout(connectTimer);
+  clearTimeout(disconnectTimer);
   stopScan(); stopRelay(); stopPeerListen(); clearTimeout(inviteTimer); invite = null;
-  try { $('safety').textContent = safety_code(pc.localDescription.sdp, pc.remoteDescription.sdp); } catch { $('safety').textContent = '---'; }
+  if (relay) $('safety').textContent = relay.channel.keys.code;
+  else try { $('safety').textContent = safety_code(pc.localDescription.sdp, pc.remoteDescription.sdp); } catch { $('safety').textContent = '---'; }
   $('peer-name').textContent = viaPeer ? `${viaPeer.name}と接続中` : '接続中';
   show('conn');
   awake.sync();
   lanes = [dc];
   const connectedPC = pc;
   $('connection-route').textContent = '通信経路を確認中…';
-  updateConnectionDiagnosis(connectedPC,'connected');
-  send({ t: 'hello', id: myId(), name: myName(), remember: $('o-remember').checked });
+  if (relay) {
+    $('connection-route').textContent = 'Cloudflare中継（AES-256-GCMで暗号化）';
+    workerStatus('Cloudflare中継：接続済み。1方向につき合計64 MiB、接続開始から最大30分。');
+  } else updateConnectionDiagnosis(connectedPC,'connected');
+  send({ t: 'hello', id: myId(), name: myName(), remember: !relay && $('o-remember').checked });
+  if (relay) return;
   await showRoute(connectedPC);
   if (pc !== connectedPC) return;
   if (role === 'host' && !$('o-turn-only').checked) for (let k = 1; k < LANES; k++) openLane(k).catch(() => {});
@@ -647,7 +813,7 @@ async function handleCode(raw) {
   }
   const j = parseJoin(raw), txt = j.code;
   let kind;
-  try { kind = packed_kind(txt); } catch { return false; }
+  try { kind = txt === '~' && j.secret && workerOrigin ? 'offer' : packed_kind(txt); } catch { return false; }
   if (kind !== scanMode) {
     scanErr(kind === 'offer' ? 'これは「接続を開始」側のQRです。相手の2つ目のQRを読み取ってください。' : 'これは返信用のQRです。相手の「接続を開始」のQRを読み取ってください。');
     return false;
@@ -659,7 +825,8 @@ async function handleCode(raw) {
       if(j.mode==='online' && $('o-nonet').checked){fail('外部通信を使わない設定が有効です。ネットを使う相手と接続する場合は、詳細設定でこの制限を解除してから「受け取る」を選び直してください。');return true;}
       if(j.mode){onlineRequested=j.mode==='online';$('o-nonet').checked=j.mode==='local';}
       viaPeer = null;
-      await acceptOffer(txt, j.key && !noNet() ? (c) => relaySend(j.key, c) : null);
+      if (j.secret && workerOrigin && !noNet()) await acceptWorkerOffer(txt, j.secret);
+      else await acceptOffer(txt, j.key && !noNet() ? (c) => relaySend(j.key, c) : null);
     } else await acceptAnswer(txt);
   } catch (e) { fail('コードを読み込めませんでした: ' + (e.message || e)); }
   return true;
@@ -690,6 +857,11 @@ async function offerFiles(files) {
   if (busy || outQueue) return alert2('前の転送が終わるまでお待ちください');
   const list = [...files];
   if (!list.length) return;
+  const relay = workerSession?.channel === dc ? workerSession : null;
+  const bytes = list.reduce((sum, file) => sum + file.size, 0);
+  if (relay && (relay.bytes + bytes > RELAY_LIMIT || list.length > 100)) {
+    return alert2('Cloudflare中継では合計64 MiB・一度に100件まで送れます。');
+  }
   outQueue = list;
   $('c-resume').classList.add('hidden');
   for (const f of list) { f._cancel = null; f._acked = false; f._doneSent = false; f._ui = addItem('↑ ' + f.name, f.size, '準備中…', f); }
@@ -724,7 +896,8 @@ function outFinished(f) {
 
 async function sendAll(from) {
   busy = true;
-  const files = outQueue, owner = pc; outQueue = null; sending = files;
+  const files = outQueue, owner = dc; outQueue = null; sending = files;
+  const relay = workerSession?.channel === owner ? workerSession : null;
   for (let i = 0; i < files.length; i++) {
     const f = files[i], ui = f._ui;
     if (f._cancel) { if (f._cancel === 'local') send({ t: 'cancel', b: files.batch, i }); ui.err('中止しました'); outFinished(f); continue; }
@@ -737,8 +910,8 @@ async function sendAll(from) {
       f._t0 = performance.now(); f._base = start;
       let next = f.slice(start, start + READ).arrayBuffer();           // prefetch next slice while sending
       let stopped = false;
-      let tuner = f.size - start >= 48 * 1024 * 1024 ? makeTuner() : null;
-      const chunkSize = payloadBytes(pc, HDR);
+      let tuner = !relay && f.size - start >= 48 * 1024 * 1024 ? makeTuner() : null;
+      const chunkSize = relay ? 128 * 1024 - HDR : payloadBytes(pc, HDR);
       for (let off = start; off < f.size; off += READ) {
         const buf = new Uint8Array(await next);
         if (off + READ < f.size) next = f.slice(off + READ, off + 2 * READ).arrayBuffer();
@@ -752,8 +925,9 @@ async function sendAll(from) {
           msg.set(buf.subarray(p, p + n), HDR);
           if (tuner) { tuner.tick(); if (tuner.done) tuner = null; }
           let l = pickLane(tuner ? tuner.active() : 0); if (l instanceof Promise) l = await l;
-          if (pc !== owner || sending !== files) throw Error('closed');
+          if (dc !== owner || sending !== files) throw Error('closed');
           l.send(msg); sentBytes += msg.length;
+          if (relay) relay.bytes += n;
         }
         if (stopped) break;
         ui.prog(off + buf.length, f._t0, start);
@@ -764,7 +938,7 @@ async function sendAll(from) {
         outFinished(f);
         continue;
       }
-      if (pc !== owner || sending !== files) throw Error('closed');
+      if (dc !== owner || sending !== files) throw Error('closed');
       send({ t: 'done', b: files.batch, i, hash: h.finalize_hex() });
       f._doneSent = true;
       ui.wait('相手の検証待ち…');
@@ -1091,9 +1265,8 @@ function reset(msg, dropped = false) {
     const left = sending.filter((x) => !x._acked && !x._cancel);
     if (peerInfo && left.length) resumeQueue = { peer: peerInfo.id, files: left };
   }
-  const d = dc, p = pc; pc = dc = null;
-  try { d && d.close(); } catch {}
-  try { p && p.close(); } catch {}
+  closeDirect();
+  stopWorkerRelay();
   for (const x of extra) { try { x.close(); } catch {} }
   for (const a of savers) URL.revokeObjectURL(a.href);
   savers = []; updSaveAll(); $('o-auto').checked = false;
@@ -1152,7 +1325,7 @@ function setupOfflineStatus() {
 // ------------------------------------------------------------------ wiring
 async function main() {
   try { await init(); } catch (e) { $('e-core').textContent = 'このブラウザは対応していません（WebAssembly）'; $('e-core').classList.remove('hidden'); return; }
-  if (!window.RTCPeerConnection) { $('e-core').textContent = 'このブラウザはWebRTCに対応していません'; $('e-core').classList.remove('hidden'); }
+  if (!window.RTCPeerConnection && !workerOrigin) { $('e-core').textContent = 'このブラウザはWebRTCに対応していません'; $('e-core').classList.remove('hidden'); }
   initStore((id, err) => {
     if (!inOffer) return;
     const i = inOffer.findIndex((f) => f.id === id);
@@ -1163,6 +1336,17 @@ async function main() {
   try { $('o-remember').checked = localStorage.getItem('qd-remember') !== '0'; } catch {}
   $('o-remember').onchange = () => { try { localStorage.setItem('qd-remember', $('o-remember').checked ? '1' : '0'); } catch {} };
   initHttpsTransfer(qr_svg);
+  $('worker-options').hidden = !workerOrigin;
+  $('b-worker-test').onclick = async () => {
+    workerStatus('Cloudflare中継：HTTPS到達性を確認中…');
+    try {
+      const response = await fetch(new URL('/v1/health', workerOrigin), {
+        credentials:'omit', redirect:'error', cache:'no-store', signal:AbortSignal.timeout(6000),
+      });
+      if (!response.ok || (await response.json()).protocol !== 'qrdrop-relay-v1') throw Error('Unexpected relay response');
+      workerStatus('Cloudflare中継：HTTPS到達可。WebSocketは「Cloudflare中継のみ」で2台接続して確認できます。');
+    } catch { workerStatus('Cloudflare中継：HTTPS応答なし。学校回線から中継先に接続できるか確認してください。'); }
+  };
   optical = initOptical(qr_svg, decodeFrom, {beforeCamera:stopScan, beforeUse:()=>{ $('o-nonet').checked=true;stopRelay();stopPeerListen();stopAuto(); }, showIncoming:()=>{stopScan();show('home');$('advanced-options').open=true;}, activity:()=>awake.sync()});
   setupOfflineStatus();
   $('b-cloud-qr').onclick = () => {
@@ -1181,7 +1365,7 @@ async function main() {
   $('b-guest').onclick = () => startAutomaticTransfer('guest').catch(e=>fail(String(e.message||e)));
   $('o-nonet').onchange=()=>{manualLocalOnly=$('o-nonet').checked;onlineRequested=false;stopRelay();stopPeerListen();};
   $('b-retry-home').onclick = $('b-retry-show').onclick = () => Promise.resolve(retryConnection()).catch(e=>fail(String(e.message||e)));
-  $('b-copy-diagnosis').onclick = () => navigator.clipboard.writeText($('diagnosis-text').textContent).catch(()=>{});
+  $('b-copy-diagnosis').onclick = () => navigator.clipboard.writeText([$('diagnosis-text').textContent, $('worker-diagnosis').textContent].filter(Boolean).join('\n')).catch(()=>{});
   $('b-scan-answer').onclick = () => startScan('answer');
   $('b-copy').onclick = () => navigator.clipboard.writeText(myLink || myCode).then(() => { $('show-status').textContent = 'コピーしました'; }).catch(() => {});
   $('b-cancel1').onclick = $('b-cancel2').onclick = () => {
@@ -1224,7 +1408,7 @@ async function main() {
     if (!location.hash.startsWith('#c=')) return;
     const link = location.hash;
     history.replaceState(null, '', location.pathname);
-    if (pc) reset();
+    if (pc || dc || workerSession) reset();
     scanMode = 'offer';
     handleCode(link).then((ok) => { if (!ok) reset('QRのコードが正しくありません'); });
   };

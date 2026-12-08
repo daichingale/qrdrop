@@ -47,7 +47,7 @@ test('backpressure resumes on drainage and rejects when all channels close or st
 });
 
 const appSource=(await readFile(new URL('../docs/app.js',import.meta.url),'utf8')).replace(/^import .*;\r?\n/gm,'').split('// ------------------------------------------------------------------ wiring')[0];
-function harness(){
+function harness(overrides={}){
   const elements=new Map(),peers=[],channels=[],network=[];
   const el=id=>{if(!elements.has(id))elements.set(id,{value:'',checked:false,textContent:'',innerHTML:'',classList:{add(){},remove(){},toggle(){},contains(){return true;}},getContext(){return {};},play:async()=>{},srcObject:null});return elements.get(id);};
   class RTC extends Peer {
@@ -59,12 +59,13 @@ function harness(){
     async setLocalDescription(sdp){this.localDescription=sdp;}
     close(){this.connectionState='closed';this.dispatchEvent(new Event('connectionstatechange'));}
   }
-  const context={...connection,console,AbortController,TextEncoder,TextDecoder,URL,URLSearchParams,crypto,Uint8Array,DataView,Blob,File,Map,Set,Promise,performance,setTimeout,clearTimeout,
+  const context={...connection,WORKER_ORIGIN:'',relayEndpoint:()=>null,console,AbortController,TextEncoder,TextDecoder,URL,URLSearchParams,crypto,Uint8Array,DataView,Blob,File,Map,Set,Promise,performance,setTimeout,clearTimeout,
     navigator:{userAgent:'Android',onLine:true,mediaDevices:{}},document:{hidden:false,getElementById:el,createElement:()=>el('canvas')},window:{scrollTo(){}},matchMedia:()=>({matches:false}),location:{origin:'https://approved.example',pathname:'/',hostname:'approved.example'},
     RTCPeerConnection:RTC,packWithRelay:()=> 'QD1|test',packLegacy(){},kindLegacy(){},unpackLegacy(){},unpackWithRelay(){},kindWithRelay(){},qr_svg:s=>s,b64u:b=>Buffer.from(b).toString('base64url'),unb64u:s=>new Uint8Array(Buffer.from(s,'base64url')),
     myId:()=> 'test-id',myName:()=> 'Test phone',closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
-  runInNewContext(appSource+`;globalThis.api={startHost,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,sendAll,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{manualLocalOnly=true;$('o-nonet').checked=true;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  Object.assign(context, overrides);
+  runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,sendAll,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{manualLocalOnly=true;$('o-nonet').checked=true;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
 test('cancel during ICE gathering never resurrects QR/listener; offline QR makes no external connection',async()=>{
@@ -249,3 +250,98 @@ test('automatic mode treats HTTP errors as reachability evidence rather than an 
   const pending=h.api.startAutomaticTransfer('host');await tick();const peer=h.peers[0];assert.equal(peer.getConfiguration().iceServers.length,2);
   peer.iceGatheringState='complete';peer.dispatchEvent(new Event('icegatheringstatechange'));await pending;h.api.reset();
 });
+
+const workerRelay = await load('../docs/worker-relay.js');
+
+function mockCloudflare() {
+  const rooms = new Map();
+  return class MockSocket {
+    readyState = 0;
+    bufferedAmount = 0;
+    constructor(address) {
+      const url = new URL(address);
+      const [, , id, role] = url.pathname.split('/');
+      const room = rooms.get(id) || {};
+      rooms.set(id, room);
+      room[role] = this;
+      this.other = () => room[role === 'host' ? 'guest' : 'host'];
+      setImmediate(() => {
+        if (this.readyState === 3) return;
+        this.readyState = 1;
+        this.onopen();
+        const other = this.other();
+        if (other?.readyState === 1) {
+          this.onmessage({data:'paired'});
+          other.onmessage({data:'paired'});
+        }
+      });
+    }
+    send(frame) {
+      const data = frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength);
+      const other = this.other();
+      setImmediate(() => { if (other?.readyState === 1) other.onmessage({data}); });
+    }
+    close() {
+      if (this.readyState === 3) return;
+      this.readyState = 3;
+      this.other()?.close();
+      setImmediate(() => this.onclose?.({code:1000}));
+    }
+  };
+}
+
+async function waitUntil(condition) {
+  for (let i=0;i<80;i++) {
+    if (condition()) return;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  assert.fail('Timed out waiting for connection');
+}
+
+for (const direct of [true,false]) {
+  test(direct ? 'host chooses open WebRTC ahead of Cloudflare relay' : 'both QR peers automatically switch when WebRTC never opens', async () => {
+    const config = {...workerRelay, WORKER_ORIGIN:'https://qrdrop-relay.test.workers.dev', DIRECT_WAIT_MS:35, WebSocket:mockCloudflare(),
+      safety_code:()=> '123456', listPeers:async()=>[], unpackWithRelay:()=> 'test',
+    };
+    const host = harness(config), guest = harness(config);
+    try {
+      const invite = host.api.startHost();
+      await tick();
+      const hostPeer = host.peers[0];
+      hostPeer.iceGatheringState = 'complete';
+      hostPeer.dispatchEvent(new Event('icegatheringstatechange'));
+      await invite;
+      const join = host.api.parseJoin(host.api.state().myLink);
+      assert.equal(join.secret.length, 32);
+      assert.equal(join.key, null);
+      const receiving = guest.api.acceptWorkerOffer(join.code, join.secret);
+      await waitUntil(() => guest.peers.length);
+      const guestPeer = guest.peers[0];
+      guestPeer.iceGatheringState = 'complete';
+      guestPeer.dispatchEvent(new Event('icegatheringstatechange'));
+      await receiving;
+      if (direct) {
+        await waitUntil(() => hostPeer.remoteDescription);
+        const guestChannel = guestPeer.createDataChannel();
+        guestPeer.ondatachannel({channel:guestChannel});
+        const hostChannel = host.api.state().dc;
+        hostChannel.readyState = guestChannel.readyState = 'open';
+        hostChannel.send = data => guestChannel.onmessage({data});
+        hostChannel.onopen();
+        await waitUntil(() => !guest.api.state().workerSession);
+        assert.equal(host.api.state().dc,hostChannel);
+        assert.equal(guest.api.state().dc,guestChannel);
+      } else {
+        await waitUntil(() => host.api.state().dc?.readyState === 'open' && guest.api.state().dc?.readyState === 'open');
+        assert.match(host.el('connection-route').textContent,/Cloudflare/);
+        assert.match(guest.el('connection-route').textContent,/Cloudflare/);
+        assert.equal(host.el('safety').textContent,guest.el('safety').textContent);
+        assert.equal(hostPeer.connectionState,'closed');
+        assert.equal(guestPeer.connectionState,'closed');
+      }
+    } finally {
+      host.api.reset();
+      guest.api.reset();
+    }
+  });
+}

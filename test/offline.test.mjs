@@ -31,5 +31,5 @@ test('service worker never caches API or external traffic and keeps unrelated ap
   for(const url of ['https://approved.example/api/https-transfer/status/id','https://other.example/optical.js']){
     let handled=false;h.handlers.fetch({request:{url,method:'GET'},respondWith:()=>{handled=true;}});assert.equal(handled,false);
   }
-  let promise;h.handlers.activate({waitUntil:p=>{promise=p;}});await promise;assert.deepEqual(h.removed,['qrdrop-v14']);
+  let promise;h.handlers.activate({waitUntil:p=>{promise=p;}});await promise;assert.deepEqual(h.removed,['qrdrop-v14','qrdrop-v15']);
 });
