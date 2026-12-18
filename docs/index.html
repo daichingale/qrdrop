@@ -41,7 +41,8 @@
             <svg class="action-arrow" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10h11m-4-4 4 4-4 4"/></svg>
           </button>
         </div>
-        <p id="auto-status" class="status" role="status">両端末でQRDropを開いてください。つながった後はどちらからも送れます。</p>
+        <button id="b-join-code" class="text-button">コードを貼り付けて参加</button>
+      <p id="auto-status" class="status" role="status">両端末でQRDropを開いてください。つながった後はどちらからも送れます。</p>
       </div>
       <div class="card" id="auto-help" hidden>
         <h2>接続できない場合</h2>
@@ -169,8 +170,11 @@
       <div class="qr" id="show-qr"></div>
       <p class="status" id="show-status" role="status"></p>
       <div class="stack work-actions">
-        <button id="b-scan-answer" class="sec hidden">返信QRを読み取る（自動接続できない時）</button>
         <button class="sec" id="b-copy">コードをコピー</button>
+        <div id="reply-actions" class="row hidden">
+          <button id="b-scan-answer" class="sec">返信QRを読み取る</button>
+          <button id="b-answer-code" class="sec">返信コードを貼る</button>
+        </div>
         <button class="sec hidden" id="b-retry-show">もう一度つなぐ（QRを更新）</button>
         <button class="sec" id="b-cancel1">やめる</button>
       </div>
@@ -180,19 +184,25 @@
   <!-- SCAN -->
   <section id="v-scan" class="hidden">
     <div class="card work-panel">
-      <h2 id="scan-title">相手のQRを読み取る</h2>
-      <div class="scanbox"><video id="cam" playsinline muted></video></div>
-      <p class="status" id="scan-status" role="status">カメラを起動しています…</p>
-      <p class="status" style="margin-top:2px;font-size:12.5px">相手の画面を明るくして、10〜20cmの距離でかざしてください</p>
+      <h2 id="scan-title" tabindex="-1">相手のQRを読み取る</h2>
+      <div id="scan-camera">
+        <div class="scanbox"><video id="cam" playsinline muted></video></div>
+        <p class="status" id="scan-status" role="status"></p>
+      </div>
       <div class="stack work-actions">
+        <details id="scan-code" class="plain">
+          <summary>コードを貼り付ける</summary>
+          <div class="stack scan-code-fields">
+            <label for="t-paste" class="visually-hidden">接続コードまたは参加用リンク</label>
+            <textarea id="t-paste" rows="3" spellcheck="false" autocapitalize="off" placeholder="相手から届いたリンクかコードを貼り付け"></textarea>
+            <button id="b-paste">このコードで接続</button>
+          </div>
+        </details>
+        <p class="err hidden" id="e-scan" role="alert"></p>
         <button class="sec" id="b-img">スクリーンショットから読み取る</button>
         <input type="file" id="f-img" accept="image/*" class="hidden">
-        <details class="plain"><summary>コードを貼り付ける</summary>
-          <div class="stack" style="margin-top:8px"><textarea id="t-paste" aria-label="接続コードまたは参加用リンク" placeholder="QD1|… または参加用リンク"></textarea><button class="sec" id="b-paste">このコードで接続</button></div>
-        </details>
-        <button class="sec" id="b-cancel2">やめる</button>
+        <button class="sec" id="b-cancel2">戻る</button>
       </div>
-      <p class="err hidden" id="e-scan"></p>
     </div>
   </section>
 
@@ -241,7 +251,7 @@
 
   <details class="card" id="connection-diagnostics" hidden><summary>接続診断（端末内だけで表示）</summary><pre id="diagnosis-text" style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px"></pre><p id="worker-diagnosis" aria-live="polite"></p><button id="b-copy-diagnosis" class="sec">診断をコピー</button><p>コピーした内容は送信されません。必要な相手に自分で共有できます。学校の通信制限が原因とは、この診断だけでは断定できません。</p></details>
   <footer class="foot">
-    <span>QRDrop <span class="version">2026.12.19.1</span></span>
+    <span>QRDrop <span class="version">2026.12.19.2</span></span>
     <a href="https://github.com/daichingale/qrdrop#仕組み">仕組みとソースコード</a>
   </footer>
 </main>

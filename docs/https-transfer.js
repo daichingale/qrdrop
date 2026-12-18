@@ -102,7 +102,11 @@ export function initHttpsTransfer(qrSvg, prepareQr = () => {}) {
     controller?.abort();
     const p=new URLSearchParams(location.hash.slice(1)),id=p.get('https'),key=p.get('key');
     history.replaceState(null,'',location.pathname+location.search);
-    panel.open=true;panel.scrollIntoView({block:'nearest'});clearSave();incoming=null;
+    const options = panel.parentElement.closest('details');
+    if (options) options.open = true;
+    panel.open = true;
+    panel.scrollIntoView({block:'nearest'});
+    clearSave();incoming=null;
     if(!/^[a-f0-9]{48}$/.test(id||'')||!/^[A-Za-z0-9_-]{43}$/.test(key||'')){disable(busy);say('共有QRが正しくありません。');return;}
     const raw=unb64(key);
     if(raw.length!==32){disable(busy);say('共有鍵が正しくありません。');return;}

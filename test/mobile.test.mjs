@@ -49,7 +49,7 @@ test('backpressure resumes on drainage and rejects when all channels close or st
 const appSource=(await readFile(new URL('../docs/app.js',import.meta.url),'utf8')).replace(/^import .*;\r?\n/gm,'').split('// ------------------------------------------------------------------ wiring')[0];
 function harness(overrides={}){
   const elements=new Map(),peers=[],channels=[],network=[];
-  const el=id=>{if(!elements.has(id))elements.set(id,{value:'',checked:false,textContent:'',innerHTML:'',classList:{add(){},remove(){},toggle(){},contains(){return true;}},getContext(){return {};},play:async()=>{},srcObject:null});return elements.get(id);};
+  const el=id=>{if(!elements.has(id))elements.set(id,{value:'',checked:false,textContent:'',innerHTML:'',classList:{add(){},remove(){},toggle(){},contains(){return true;}},getContext(){return {};},setAttribute(){},focus(){this.focused=true;},play:async()=>{},srcObject:null});return elements.get(id);};
   class RTC extends Peer {
     constructor(config){super();this.config=config;peers.push(this);}
     createDataChannel(){const ch=Object.assign(new EventTarget(),{readyState:'connecting',bufferedAmount:0,close(){this.readyState='closed';},send(v){channels.push(v);}});return ch;}
@@ -92,6 +92,19 @@ test('cancel while camera permission is pending stops the late camera stream',as
   const scan=h.api.startScan('offer');h.api.reset();
   resolve({getTracks:()=>[{stop(){stopped++;}}]});await scan;
   assert.equal(stopped,1);assert.equal(h.el('cam').srcObject,null);
+});
+test('joining with a code focuses the input and skips network probing and camera permission',async()=>{
+  let probes=0,cameraRequests=0;
+  const h=harness({fetch:async()=>{probes++;}});
+  h.context.navigator.mediaDevices.getUserMedia=async()=>{cameraRequests++;};
+  await h.api.startAutomaticTransfer('guest','code');
+  assert.equal(h.el('scan-camera').hidden,true);
+  assert.equal(h.el('scan-code').open,true);
+  assert.equal(h.el('t-paste').focused,true);
+  assert.equal(h.api.state().lastAttempt.method,'code');
+  await h.api.retryConnection();
+  assert.equal(probes,0);
+  assert.equal(cameraRequests,0);
 });
 test('actual P2P sender frames mobile file losslessly within 16 KiB including headers',async()=>{
   const h=harness(),core=await load('../docs/pkg/qrdrop_core.js');core.initSync({module:await readFile(new URL('../docs/pkg/qrdrop_core_bg.wasm',import.meta.url))});h.context.Hasher=core.Hasher;

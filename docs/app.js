@@ -146,7 +146,7 @@ function sendWorkerAnswer(session) {
 
 async function acceptWorkerOffer(code, secret) {
   role = 'guest';
-  lastAttempt = {side:'guest', local:false, automatic:automaticSelection};
+  lastAttempt = {side:'guest', local:false, automatic:automaticSelection, method:lastAttempt?.side === 'guest' ? lastAttempt.method : undefined};
   const session = await startWorkerRelay(secret, false);
   if (!session) return;
   if (code !== '~') {
@@ -158,7 +158,6 @@ async function acceptWorkerOffer(code, secret) {
   }
   if (workerSession !== session) return;
   showQR('Cloudflare中継に接続中…', '相手のQRDropを開いたままお待ちください。', false);
-  $('b-scan-answer').classList.add('hidden');
   $('show-status').textContent = '暗号化された接続を準備中…';
   session.code = '';
   await sendWorkerAnswer(session);
@@ -198,7 +197,10 @@ const connectionAdvice = () => noNet() ? 'インターネットなしの直接�
 function connectionFailed(dropped = false) {
   const local = noNet();if(pc) updateConnectionDiagnosis(pc,'failed');reset(connectionAdvice(), dropped);
   $('auto-help').hidden=false;
-  if (!local) $('https-transfer').open = true;
+  if (!local) {
+    $('advanced-options').open = true;
+    $('https-transfer').open = true;
+  }
 }
 let connectTimer;
 function connectionTimeout(p, delay = 60000) {
@@ -226,7 +228,7 @@ function updateConnectionDiagnosis(p, stage) {
 function retryConnection() {
   if(!lastAttempt)return;
   const attempt={...lastAttempt};
-  if(attempt.automatic)return startAutomaticTransfer(attempt.side);
+  if(attempt.automatic)return startAutomaticTransfer(attempt.side, attempt.method);
   return attempt.local ? startLocalTransfer(attempt.side) : startOnlineTransfer(attempt.side);
 }
 
@@ -279,10 +281,17 @@ async function probeAppNetwork() {
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),1500);
   try {const response=await fetch(new URL('manifest.webmanifest',location.origin+location.pathname),{method:'HEAD',cache:'no-store',credentials:'same-origin',redirect:'error',signal:controller.signal});return response.status>=100&&response.status<=599;}catch{return false;}finally{clearTimeout(timer);}
 }
-async function startAutomaticTransfer(side) {
+async function startAutomaticTransfer(side, method = 'camera') {
   stopAuto();if(pc || dc || workerSession)reset();stopRelay();stopPeerListen();
   const ticket=++selectionGeneration;
   automaticSelection=true;
+  if (side === 'guest' && method === 'code') {
+    onlineRequested = false;
+    $('o-nonet').checked = manualLocalOnly;
+    $('auto-help').hidden = true;
+    $('e-core').classList.add('hidden');
+    return startScan('offer', method);
+  }
   $('auto-status').textContent='接続環境を確認しています…';
   const plan=await automaticConnectionPlan({localOnly:manualLocalOnly,onlineHint:navigator.onLine,probe:probeAppNetwork});
   if(ticket!==selectionGeneration)return;
@@ -352,9 +361,9 @@ async function startHost() {
   myLink = joinUrl(myCode, relayKey, secret);
   renderQR(noNet() ? '#c=' + encodeURIComponent(myCode) + '&n=1' : myLink);
   $('show-status').textContent = secret ? '相手の読み取りを待っています。直接接続できない場合は暗号化中継に切り替わります。' :
-    relayKey ? '相手の読み取りを待っています…' : '相手の返信QRを「返信QRを読み取る」で読んでください。';
+    relayKey ? '相手の読み取りを待っています…' : '相手の返信QRを読み取るか、返信コードを貼り付けてください。';
   $('b-copy').textContent = '参加用リンクをコピー（メッセージで送る場合）';
-  $('b-scan-answer').classList.toggle('hidden', myCode === '~');
+  $('reply-actions').classList.toggle('hidden', myCode === '~');
   if (relayKey) relayListen(relayKey).catch(() => {
     if (ticket !== selectionGeneration || !pc) return;
     $('show-status').textContent = '自動返信を受け取れません。相手に出た返信QRを読み取ってください。';
@@ -364,7 +373,7 @@ async function startHost() {
 // deliver(code): sends our answer back automatically (encrypted relay); returns when sent.
 // peerName: set when the offer came from a remembered device (no QR shown at all).
 async function acceptOffer(code, deliver, peerName, session) {
-  lastAttempt={side:'guest',local:noNet(),automatic:automaticSelection};
+  lastAttempt={side:'guest',local:noNet(),automatic:automaticSelection,method:lastAttempt?.side === 'guest' ? lastAttempt.method : undefined};
   role = 'guest';
   const mine = pc = newPC();
   mine.ondatachannel = (e) => { if (pc === mine) wireChannel(e.channel); };
@@ -373,7 +382,6 @@ async function acceptOffer(code, deliver, peerName, session) {
   await mine.setLocalDescription(await mine.createAnswer());
   if (pc !== mine) return;
   showQR(peerName ? `${esc(peerName)}とつないでいます…` : '<span class="step">2</span>つないでいます…', '', !peerName);
-  $('b-scan-answer').classList.add('hidden');
   $('b-copy').textContent = 'コードをコピー（カメラが使えない時）';
   $('show-status').textContent = '接続情報を準備中…';
   await gathered(mine);
@@ -405,7 +413,7 @@ async function acceptOffer(code, deliver, peerName, session) {
     } catch { if (pc !== mine || dc?.readyState === 'open') return; if (peerName) return fail('通信できませんでした。ネット接続を確認してください。'); }
   }
   $('show-title').innerHTML = '<span class="step">2</span>このQRを相手に読み取ってもらう';
-  $('show-desc').textContent = (deliver ? '自動送信できませんでした（ネット未接続など）。' : '') + '相手が「返信QRを読み取る」でこのQRを読むとつながります。両端末の画面を開いたままにしてください。';
+  $('show-desc').textContent = (deliver ? '自動送信できませんでした（ネット未接続など）。' : '') + '相手に返信QRを読み取ってもらうか、コピーした返信コードを貼り付けてもらってください。';
   renderQR(myCode);
   $('show-status').textContent = '相手の読み取りを待っています…';
 }
@@ -428,10 +436,15 @@ function showQR(title, desc, withQR) {
   $('show-qr').innerHTML = '';
   $('show-qr').classList.toggle('hidden', !withQR);
   $('b-copy').classList.toggle('hidden', !withQR);
+  $('b-copy').disabled = true;
+  $('reply-actions').classList.add('hidden');
   $('b-retry-show').classList.toggle('hidden', !lastAttempt);
   show('show');
 }
-function renderQR(text) { $('show-qr').innerHTML = qr_svg(text); }
+function renderQR(text) {
+  $('show-qr').innerHTML = qr_svg(text);
+  $('b-copy').disabled = false;
+}
 
 // The code and the one-time key ride in the URL fragment (#…), which browsers never send to any server.
 function joinUrl(code, key, secret) {
@@ -602,7 +615,6 @@ async function connectPeer(p, auto = false) {
   await mine.setLocalDescription(await mine.createOffer());
   if (pc !== mine) return;                         // replaced meanwhile (we answered p's call instead)
   showQR(`${esc(p.name)}に接続しています…`, '相手の端末でQRDropを開いておいてください（画面がついている状態）。', false);
-  $('b-scan-answer').classList.add('hidden');
   $('show-status').textContent = '';
   await gathered(mine);
   if (pc !== mine) return;
@@ -759,15 +771,25 @@ let sentBytes = 0;
 
 // ------------------------------------------------------------------ scanning
 let scanGeneration = 0;
-async function startScan(mode) {
+async function startScan(mode, method = 'camera') {
   stopScan();
   const attempt = scanGeneration;
+  const codeOnly = method === 'code';
   scanMode = mode;
-  if(mode==='offer')lastAttempt={side:'guest',local:noNet(),automatic:automaticSelection};
-  $('scan-title').textContent = mode === 'offer' ? '相手のQRを読み取る' : '相手に表示されたQRを読み取る';
+  if (mode === 'offer') lastAttempt = {side:'guest',local:noNet(),automatic:automaticSelection,method};
+  $('scan-title').textContent = codeOnly
+    ? (mode === 'offer' ? 'コードで参加' : '返信コードでつなぐ')
+    : (mode === 'offer' ? '相手のQRを読み取る' : '相手の返信QRを読み取る');
   $('e-scan').classList.add('hidden');
   $('t-paste').value = '';
+  $('scan-camera').hidden = codeOnly;
+  $('scan-code').open = codeOnly;
+  $('scan-code').setAttribute('data-entry', method);
+  $('scan-status').textContent = codeOnly ? '' : 'カメラを起動しています…';
+  detector = null;
   show('scan');
+  if (codeOnly) { $('t-paste').focus(); return; }
+  $('scan-title').focus();
   if ('BarcodeDetector' in window) { try { detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch { detector = null; } }
   try {
     const camera = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 1280 } }, audio: false });
@@ -777,7 +799,7 @@ async function startScan(mode) {
     if (attempt !== scanGeneration) return;
     const fm = stream.getVideoTracks()[0].getSettings().facingMode;
     v.classList.toggle('mirror', fm !== 'environment');
-    $('scan-status').textContent = 'QRを枠に合わせてください';
+    $('scan-status').textContent = '画面を明るくして、QRを枠に合わせてください。';
     loop();
   } catch (e) {
     if (attempt !== scanGeneration) return;
@@ -1400,14 +1422,31 @@ function main() {
   refreshPeers();
   $('b-host').onclick = () => startAutomaticTransfer('host').catch(e=>fail(String(e.message||e)));
   $('b-guest').onclick = () => startAutomaticTransfer('guest').catch(e=>fail(String(e.message||e)));
+  $('b-join-code').onclick = () => startAutomaticTransfer('guest', 'code').catch(e=>fail(String(e.message||e)));
   $('o-nonet').onchange=()=>{manualLocalOnly=$('o-nonet').checked;onlineRequested=false;stopRelay();stopPeerListen();};
   $('b-retry-home').onclick = $('b-retry-show').onclick = () => Promise.resolve(retryConnection()).catch(e=>fail(String(e.message||e)));
   $('b-copy-diagnosis').onclick = () => navigator.clipboard.writeText([$('diagnosis-text').textContent, $('worker-diagnosis').textContent].filter(Boolean).join('\n')).catch(()=>{});
   $('b-scan-answer').onclick = () => startScan('answer');
-  $('b-copy').onclick = () => navigator.clipboard.writeText(myLink || myCode).then(() => { $('show-status').textContent = 'コピーしました'; }).catch(() => {});
-  $('b-cancel1').onclick = $('b-cancel2').onclick = () => {
-    if (role === 'host' && scanMode === 'answer' && !$('v-scan').classList.contains('hidden')) { stopScan(); show('show'); return; }
+  $('b-answer-code').onclick = () => startScan('answer', 'code');
+  $('b-copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(myLink || myCode);
+      $('show-status').textContent = 'コピーしました';
+    } catch {
+      $('show-status').textContent = 'コピーできませんでした。クリップボードの設定を確認するか、QRをお使いください。';
+    }
+  };
+  $('b-cancel1').onclick = () => { reset(); $('b-host').focus(); };
+  $('b-cancel2').onclick = () => {
+    const codeOnly = $('scan-camera').hidden;
+    if (role === 'host' && scanMode === 'answer') {
+      stopScan();
+      show('show');
+      $(codeOnly ? 'b-answer-code' : 'b-scan-answer').focus();
+      return;
+    }
     reset();
+    $(codeOnly ? 'b-join-code' : 'b-guest').focus();
   };
   $('b-img').onclick = () => $('f-img').click();
   $('f-img').onchange = async (e) => {
@@ -1424,7 +1463,12 @@ function main() {
     } catch (error) { if (attempt === scanGeneration) scanErr(error.message); }
     finally { bmp?.close(); }
   };
-  $('b-paste').onclick = async () => { const t = $('t-paste').value.trim(); if (!(await handleCode(t))) scanErr('コードが正しくありません'); };
+  $('b-paste').onclick = async () => {
+    const text = $('t-paste').value.trim();
+    $('e-scan').classList.add('hidden');
+    if (!text) { scanErr('リンクかコードを貼り付けてください。'); $('t-paste').focus(); return; }
+    if (!(await handleCode(text)) && $('e-scan').classList.contains('hidden')) scanErr('コードを読み取れませんでした。相手に表示されたリンクかコードを確認してください。');
+  };
   $('b-text').onclick = sendText;
   $('t-send').onkeydown = (e) => {
     if (e.key === 'Enter' && !e.isComposing && (e.ctrlKey || e.metaKey || (!e.shiftKey && matchMedia('(pointer:fine)').matches))) { e.preventDefault(); sendText(); }
