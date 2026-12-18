@@ -157,7 +157,20 @@ svg { vertical-align: middle; }
 .action-icon { width: 28px; height: 28px; }
 .connect-action.sec .action-icon { color: var(--acc); }
 .action-arrow { width: 19px; height: 19px; opacity: .75; }
-#auto-status { margin: 16px 0 0; text-align: left; font-size: 13px; }
+.text-button {
+  width: auto;
+  min-height: 40px;
+  margin-top: 8px;
+  padding: 3px 0;
+  background: transparent;
+  color: var(--acc);
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+button.text-button:not(:disabled):hover { background: transparent; color: var(--fg); }
+#auto-status { margin: 5px 0 0; text-align: left; font-size: 13px; }
 .home-retry { margin-bottom: 12px; }
 .setup-card { background: var(--card2); }
 .setup-steps {
@@ -309,6 +322,10 @@ video.mirror { transform: scaleX(-1); }
 #https-transfer input[type=file] { max-width: 100%; }
 #https-save { display: block; padding: 14px; }
 #t-paste { min-height: 72px; font-family: ui-monospace, monospace; }
+#scan-code[data-entry=code] { padding: 0; background: none; border: 0; }
+#scan-code[data-entry=code] > summary { display: none; }
+.scan-code-fields { margin-top: 8px; }
+#scan-code[data-entry=code] > .scan-code-fields { margin-top: 0; }
 
 .conn { display: flex; align-items: center; gap: 12px; }
 .dot { width: 10px; height: 10px; flex: none; background: var(--ok); border-radius: 50%; box-shadow: 0 0 0 4px #72daab26; }
