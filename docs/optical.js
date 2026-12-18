@@ -51,7 +51,7 @@ export async function finishOptical(state) {
   const name=meta.name.replace(/[/\\\u0000-\u001f\u007f]/g,'_').slice(0,240)||'download';
   return {name,blob:new Blob([data],{type:'application/octet-stream'}),text:meta.text?td.decode(data):null,safety:await safety(key,wire)};
 }
-export function initOptical(qrSvg,decode,{beforeCamera=()=>{},beforeUse=()=>{},showIncoming=()=>{},activity=()=>{}}={}) {
+export function initOptical(qrSvg,decode,{prepareQr=()=>{},beforeCamera=()=>{},beforeUse=()=>{},showIncoming=()=>{},activity=()=>{}}={}) {
   const $=id=>document.getElementById(id),panel=$('optical-transfer'),status=$('opt-status'),video=$('opt-video');
   let camera=null,timer=null,generation=0,frames=[],index=0,playing=false,state=null,saved=null,scanner=null;
   const say=t=>{status.textContent=t;};
@@ -66,7 +66,7 @@ export function initOptical(qrSvg,decode,{beforeCamera=()=>{},beforeUse=()=>{},s
       const file=$('opt-file').files[0],text=$('opt-text').value;
       if(!file&&!text)throw Error('短文または小さいファイルを選んでください。');
       const input=file||new File([text],'message.txt');say('暗号化・QRを準備中…');
-      const encoded=await opticalFrames(input,{text:!file});if(run!==generation)return;
+      const [encoded]=await Promise.all([opticalFrames(input,{text:!file}),prepareQr()]);if(run!==generation)return;
       frames=encoded.frames;index=0;playing=true;draw();buttons();cycle();activity();
       say(`送信側の確認番号：${encoded.safety}。相手の受信完了後、同じ番号か確認してください。QRを見た人は復号できます。`);
     }catch(e){if(run===generation)say(e.message);}

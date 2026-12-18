@@ -89,7 +89,7 @@ export async function downloadChunks(item,{signal,progress=()=>{}}={}) {
   }
   return new Uint8Array(await new Blob(item.chunks).arrayBuffer());
 }
-export function initHttpsTransfer(qrSvg) {
+export function initHttpsTransfer(qrSvg, prepareQr = () => {}) {
   const panel=$('https-transfer'),status=$('https-status'),qr=$('https-qr'),upload=$('https-upload'),receive=$('https-receive');
   let incoming=null,busy=false,savedUrl=null,outgoing=null,pending=null,controller=null;
   const say=s=>{status.textContent=s;};
@@ -123,7 +123,8 @@ export function initHttpsTransfer(qrSvg) {
       const link=location.origin+location.pathname+'#https='+pending.id+'&key='+b64(pending.key);
       outgoing={id:pending.id,link};pending=null;
       // Keep deletion available even if QR rendering fails.
-      $('https-copy').classList.remove('hidden');qr.innerHTML=qrSvg(link);
+      $('https-copy').classList.remove('hidden');
+      await prepareQr();signal.throwIfAborted();qr.innerHTML=qrSvg(link);
       say('共有QRを対象者にだけ渡してください。期限は送信開始から最大1時間です。');
     }catch(e){say(signal.aborted?'中断しました。再試行で続きから再開できます。':e.message||'送信できませんでした。');if(e.status===404&&pending?.id){pending=null;say(e.message+' ファイルを選び直して新規送信してください。');}}finally{disable(false);}
   };

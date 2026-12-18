@@ -61,13 +61,24 @@ function harness(overrides={}){
   }
   const context={...connection,WORKER_ORIGIN:'',relayEndpoint:()=>null,console,AbortController,TextEncoder,TextDecoder,URL,URLSearchParams,crypto,Uint8Array,DataView,Blob,File,Map,Set,Promise,performance,setTimeout,clearTimeout,
     navigator:{userAgent:'Android',onLine:true,mediaDevices:{}},document:{hidden:false,getElementById:el,createElement:()=>el('canvas')},window:{scrollTo(){}},matchMedia:()=>({matches:false}),location:{origin:'https://approved.example',pathname:'/',hostname:'approved.example'},
-    RTCPeerConnection:RTC,packWithRelay:()=> 'QD1|test',packLegacy(){},kindLegacy(){},unpackLegacy(){},unpackWithRelay(){},kindWithRelay(){},qr_svg:s=>s,b64u:b=>Buffer.from(b).toString('base64url'),unb64u:s=>new Uint8Array(Buffer.from(s,'base64url')),
+    RTCPeerConnection:RTC,init:async()=>{},packWithRelay:()=> 'QD1|test',packLegacy(){},kindLegacy(){},unpackLegacy(){},unpackWithRelay(){},kindWithRelay(){},qr_svg:s=>s,b64u:b=>Buffer.from(b).toString('base64url'),unb64u:s=>new Uint8Array(Buffer.from(s,'base64url')),
     myId:()=> 'test-id',myName:()=> 'Test phone',closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
   Object.assign(context, overrides);
   runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,sendAll,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{manualLocalOnly=true;$('o-nonet').checked=true;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
+test('cancel during lazy QR core initialization never starts a connection',async()=>{
+  let release;
+  const h=harness({init:()=>new Promise(resolve=>{release=resolve;})});
+  const task=h.api.startHost();
+  assert.equal(h.peers.length,0);
+  h.api.reset();
+  release();
+  await task;
+  assert.equal(h.peers.length,0);
+  assert.equal(h.api.state().myLink,'');
+});
 test('cancel during ICE gathering never resurrects QR/listener; offline QR makes no external connection',async()=>{
   const h=harness(),task=h.api.startHost();await tick();assert.equal(h.peers.length,1);
   h.api.reset();await task;assert.equal(h.api.state().pc,null);assert.equal(h.network.length,0);assert.equal(h.api.state().myLink,'');

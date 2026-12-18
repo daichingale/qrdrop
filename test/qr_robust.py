@@ -20,6 +20,7 @@ async def main():
         b = await p.chromium.launch(executable_path="/usr/bin/google-chrome")
         pg = await (await b.new_context(bypass_csp=True)).new_page()
         await pg.goto("http://localhost:8766/"); await pg.wait_for_function("window.__qd")
+        await pg.evaluate("__qd.prepareCore()")
         for size, rot, blur, con in [(500,0,0,1),(400,8,1,0.8),(320,15,1.5,0.6),(260,5,1,0.7),(220,10,1.2,0.6),(180,6,0.8,0.7)]:
             res = [await pg.evaluate(JS, [size, rot, blur, con]) for _ in range(10)]
             okn = sum(1 for o, _ in res if o); ms = sum(m for _, m in res) // len(res)

@@ -49,7 +49,7 @@ async function probeSupport() {
 }
 
 const ops = {
-  async hello() { await init(); return { opfs: await probeSupport() }; },
+  async hello() { return { opfs: await probeSupport() }; },
 
   // how much of each file is already on disk (0 if none or if it looks wrong)
   async probe({ files }) {
@@ -65,6 +65,7 @@ const ops = {
 
   // open for writing from `from` (truncating anything beyond it) and re-hash the kept prefix
   async open({ id, from }) {
+    await init();
     await ops.close({ id });
     const d = await root();
     const mark = await readMark(d, id);
@@ -73,7 +74,7 @@ const ops = {
     from = Math.min(from, await h.getSize(), mark);
     await h.truncate(from); await h.flush(); await writeMark(m, from);
     const hasher = new Hasher();
-    const buf = new Uint8Array(8 * 1024 * 1024);
+    const buf = new Uint8Array(Math.min(from, 8 * 1024 * 1024));
     for (let at = 0; at < from;) {
       const n = h.read(buf.subarray(0, Math.min(buf.length, from - at)), { at });
       if (n <= 0) break;

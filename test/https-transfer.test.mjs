@@ -13,6 +13,12 @@ test('authorized upload, download, expiry, revoke, size and origin controls',asy
   const call=(path,opts={})=>fetch(base+path,{method:'POST',...opts,headers:{Origin:origin,...opts.headers}});
   const upload=(key=token,body=ciphertext)=>call('upload',{headers:{'Content-Type':'application/octet-stream','X-QRDrop-Upload-Key':key},body});
   try{
+    for (const [file, type] of [['ui.css','text/css'], ['install-app.mjs','text/javascript']]) {
+      const asset = await fetch(new URL('/'+file,base));
+      assert.equal(asset.status,200);
+      assert.match(asset.headers.get('content-type'),new RegExp('^'+type));
+      await asset.text();
+    }
     assert.equal((await upload('bad')).status,401);
     assert.equal((await call('upload',{headers:{Origin:'https://other.example'}})).status,403);
     assert.equal((await upload(token,Buffer.alloc(1))).status,413);
