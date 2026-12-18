@@ -10,7 +10,7 @@ const ID=/^[a-f0-9]{48}$/;
 const CHUNK=1024*1024;
 const hash=v=>createHash('sha256').update(v).digest();
 const equal=(a,b)=>timingSafeEqual(hash(a),hash(b));
-const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.wasm':'application/wasm','.png':'image/png','.svg':'image/svg+xml','.webmanifest':'application/manifest+json'};
+const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.mjs':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.wasm':'application/wasm','.png':'image/png','.svg':'image/svg+xml','.webmanifest':'application/manifest+json'};
 function reply(res,status,body='') {res.writeHead(status,{'Content-Type':'text/plain; charset=utf-8','Content-Length':Buffer.byteLength(body)});res.end(body);}
 export async function createTransferServer({dir,origin,token,ttl=TTL,cap=CAP}){
   if(!dir||!origin||typeof token!=='string'||token.length<24)throw Error('Set a dedicated data directory, public origin and a random upload key (at least 24 characters).');

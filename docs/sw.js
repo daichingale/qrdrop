@@ -1,8 +1,17 @@
 // Offline cache (so the app opens on a hotspot with no internet) + Android share-menu target.
-const C = 'qrdrop-v16';
-const FILES = ['./', 'index.html', 'app.js', 'ice.js', 'connection.js', 'worker-relay.js', 'relay-config.js', 'optical.js', 'https-transfer.js', 'store.js', 'peers.js', 'sink-worker.js', 'pkg/qrdrop_core.js', 'pkg/qrdrop_core_bg.wasm',
+const C = 'qrdrop-v17';
+const FILES = ['./', 'ui.css', 'install-app.mjs', 'app.js', 'ice.js', 'connection.js', 'worker-relay.js', 'relay-config.js', 'optical.js', 'https-transfer.js', 'store.js', 'peers.js', 'sink-worker.js', 'pkg/qrdrop_core.js', 'pkg/qrdrop_core_bg.wasm',
   'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
-self.addEventListener('install', (e) => { e.waitUntil(caches.open(C).then((c) => c.addAll(FILES))); self.skipWaiting(); });
+const assets = new Map(FILES.map(file => {
+  const url = new URL(file, self.registration.scope);
+  return [url.pathname, url.href];
+}));
+assets.set(new URL('index.html', self.registration.scope).pathname, self.registration.scope);
+const assetUrls = [...new Set(assets.values())];
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(C).then(cache => cache.addAll(assetUrls.map(url => new Request(url, { cache: 'reload' })))));
+  self.skipWaiting();
+});
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith('qrdrop-') && k !== C).map((k) => caches.delete(k))))); self.clients.claim(); });
 
 function shareDB() {
@@ -24,10 +33,10 @@ self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
   if (e.request.method === 'POST' && u.pathname.endsWith('/share-target')) { e.respondWith(handleShare(e.request)); return; }
   if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.includes('/api/')) return;
-  const asset = FILES.find(file => new URL(file, self.registration.scope).pathname === u.pathname);
+  const asset = assets.get(u.pathname);
   if (!asset) return;
   // Cached app assets open immediately even when an isolated hotspot hangs requests.
-  e.respondWith(caches.open(C).then(cache => cache.match(new URL(asset, self.registration.scope).href))
+  e.respondWith(caches.open(C).then(cache => cache.match(asset))
     .then(cached => cached || fetch(e.request)));
 });
 self.addEventListener('message', e => {
@@ -35,7 +44,7 @@ self.addEventListener('message', e => {
   e.waitUntil((async () => {
     try {
       const cache = await caches.open(C);
-      const present = await Promise.all(FILES.map(file => cache.match(new URL(file,self.registration.scope).href)));
+      const present = await Promise.all(assetUrls.map(url => cache.match(url)));
       e.ports[0].postMessage({version:C,ready:present.every(Boolean)});
     } catch {e.ports[0].postMessage({version:C,ready:false});}
   })());

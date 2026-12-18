@@ -28,6 +28,13 @@ const pack_sdp = (sdp, offer) => packWithRelay(sdp, offer, packLegacy);
 const unpack_sdp = code => unpackWithRelay(code, unpackLegacy);
 const packed_kind = code => kindWithRelay(code, kindLegacy);
 
+let corePromise;
+function prepareCore() {
+  return corePromise ??= init().catch(cause => {
+    throw new Error('QR転送の準備ができませんでした。オンラインで開き直してください。', { cause });
+  });
+}
+
 let pc = null, dc = null, role = null, myCode = '';
 let lanes = [];                   // open data channels used for file data (main + extra)
 let extra = [];                   // extra RTCPeerConnections negotiated over the main channel
@@ -319,6 +326,9 @@ async function startHost() {
   const ticket = selectionGeneration;
   showQR('<span class="step">1</span>このQRを相手のスマホで読み取る', '接続後はどちらからも送れます。', true);
   $('show-status').textContent = '接続情報を準備中…';
+  try { await prepareCore(); }
+  catch (error) { if (ticket === selectionGeneration) fail(error.message); return; }
+  if (ticket !== selectionGeneration) return;
   if (!relayOnly) {
     try {
       const mine = pc = newPC();
@@ -556,6 +566,9 @@ function peerListen() {
     if (o.from === myId() || o.from !== p.id || seen.has(key) || Math.abs(Date.now() - Number(o.ts)) > 5 * 60 * 1000) return;
     seen.add(key);
     if (o.k === 'offer') {
+      try { await prepareCore(); }
+      catch (error) { if (peerES === es) fail(error.message); return; }
+      if (noNet() || peerES !== es) return;
       if (dc && dc.readyState === 'open') return;            // busy with another connection
       if (invite && invite.peer === p.id && myId() < p.id) return;   // both called at once: keep ours
       if (pc || dc || workerSession) reset();
@@ -573,6 +586,10 @@ function stopPeerListen() { if (peerES) { peerES.close(); peerES = null; } }
 async function connectPeer(p, auto = false) {
   if (noNet()) { stopAuto(); info('インターネットなしでは名前による接続は使えません。両端末でQRを読み取って接続してください。'); return; }
   if (!auto) stopAuto();
+  const ticket = selectionGeneration;
+  try { await prepareCore(); }
+  catch (error) { if (ticket === selectionGeneration) fail(error.message); return; }
+  if (ticket !== selectionGeneration) return;
   lastAttempt={side:'host',local:false,automatic:automaticSelection};
   if (pc || dc || workerSession) reset();
   $('e-core').classList.add('hidden');
@@ -768,11 +785,15 @@ async function startScan(mode) {
     $('scan-status').textContent = 'カメラを使えません。スクリーンショットかコード貼り付けで読み取れます。';
   }
 }
-const cvs = document.createElement('canvas');
-const ctx = cvs.getContext('2d', { willReadFrequently: true });
+let cvs, ctx;
 async function decodeFrom(src, w, h) {
   if (detector) {
     try { const r = await detector.detect(src); if (r.length) return r[0].rawValue; } catch {}
+  }
+  await prepareCore();
+  if (!cvs) {
+    cvs = document.createElement('canvas');
+    ctx = cvs.getContext('2d', { willReadFrequently: true });
   }
   // pass 1: whole frame, scaled down to 720 px (fast)
   const s = Math.min(1, 720 / Math.max(w, h));
@@ -793,11 +814,16 @@ async function loop() {
   const v = $('cam');
   if (!stream) return;
   if (v.readyState >= 2) {
-    const txt = await decodeFrom(v, v.videoWidth, v.videoHeight);
+    let txt;
+    try { txt = await decodeFrom(v, v.videoWidth, v.videoHeight); }
+    catch (error) {
+      if (attempt === scanGeneration) { stopScan(); scanErr(error.message); }
+      return;
+    }
     if (attempt !== scanGeneration || !stream) return;
     if (txt && (await handleCode(txt))) return;
   }
-  scanTimer = setTimeout(loop, 120);
+  if (attempt === scanGeneration) scanTimer = setTimeout(loop, 120);
 }
 function stopScan() {
   scanGeneration++;
@@ -812,6 +838,10 @@ async function handleCode(raw) {
     try{await optical.receiveQr(String(raw).trim());return true;}catch(e){scanErr(e.message||'QRを読み取れませんでした。');return false;}
   }
   const j = parseJoin(raw), txt = j.code;
+  const attempt = scanGeneration;
+  try { await prepareCore(); }
+  catch (error) { if (attempt === scanGeneration) fail(error.message); return true; }
+  if (attempt !== scanGeneration) return true;
   let kind;
   try { kind = txt === '~' && j.secret && workerOrigin ? 'offer' : packed_kind(txt); } catch { return false; }
   if (kind !== scanMode) {
@@ -1297,6 +1327,8 @@ async function showUsage() {
 // Preparation check talks only to the installed worker; no files leave the device.
 function setupOfflineStatus() {
   let generation = 0;
+  const button = $('offline-check');
+  const panel = button.closest('details');
   const check = async () => {
     const mine = ++generation, label = $('offline-ready');
     label.textContent = 'オフライン保存を確認中…';
@@ -1313,18 +1345,19 @@ function setupOfflineStatus() {
         new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('timeout')),5000);})
       ]);
       if(mine!==generation)return;
-      label.textContent = result?.ready && result?.version==='qrdrop-v15' ? 'この端末にオフライン起動用データを保存済みです。相手の端末でも確認してください。' : '最新版の保存が未完了です。オンラインで開き直して、もう一度確認してください。';
+      label.textContent = result?.ready === true ? 'この端末にオフライン起動用データを保存済みです。相手の端末でも確認してください。' : 'オフライン保存が未完了です。オンラインで開き直して、もう一度確認してください。';
     } catch {if(mine===generation)label.textContent='保存を確認できませんでした。オンラインで開き直してから再確認してください。';}
     finally {expired=true;clearTimeout(timer);port?.close();}
   };
-  $('offline-check').onclick=check;
-  navigator.serviceWorker?.addEventListener('controllerchange',check);
-  check();
+  button.onclick = check;
+  const checkIfVisible = () => { if (!panel || panel.open) check(); };
+  panel?.addEventListener('toggle', checkIfVisible);
+  navigator.serviceWorker?.addEventListener('controllerchange', checkIfVisible);
+  checkIfVisible();
 }
 
 // ------------------------------------------------------------------ wiring
-async function main() {
-  try { await init(); } catch (e) { $('e-core').textContent = 'このブラウザは対応していません（WebAssembly）'; $('e-core').classList.remove('hidden'); return; }
+function main() {
   if (!window.RTCPeerConnection && !workerOrigin) { $('e-core').textContent = 'このブラウザはWebRTCに対応していません'; $('e-core').classList.remove('hidden'); }
   initStore((id, err) => {
     if (!inOffer) return;
@@ -1335,7 +1368,7 @@ async function main() {
   $('o-name').onchange = () => { setMyName($('o-name').value); $('o-name').value = myName(); };
   try { $('o-remember').checked = localStorage.getItem('qd-remember') !== '0'; } catch {}
   $('o-remember').onchange = () => { try { localStorage.setItem('qd-remember', $('o-remember').checked ? '1' : '0'); } catch {} };
-  initHttpsTransfer(qr_svg);
+  initHttpsTransfer(qr_svg, prepareCore);
   $('worker-options').hidden = !workerOrigin;
   $('b-worker-test').onclick = async () => {
     workerStatus('Cloudflare中継：HTTPS到達性を確認中…');
@@ -1347,12 +1380,16 @@ async function main() {
       workerStatus('Cloudflare中継：HTTPS到達可。WebSocketは「Cloudflare中継のみ」で2台接続して確認できます。');
     } catch { workerStatus('Cloudflare中継：HTTPS応答なし。学校回線から中継先に接続できるか確認してください。'); }
   };
-  optical = initOptical(qr_svg, decodeFrom, {beforeCamera:stopScan, beforeUse:()=>{ $('o-nonet').checked=true;stopRelay();stopPeerListen();stopAuto(); }, showIncoming:()=>{stopScan();show('home');$('advanced-options').open=true;}, activity:()=>awake.sync()});
+  optical = initOptical(qr_svg, decodeFrom, {prepareQr:prepareCore, beforeCamera:stopScan, beforeUse:()=>{ $('o-nonet').checked=true;stopRelay();stopPeerListen();stopAuto(); }, showIncoming:()=>{stopScan();show('home');$('advanced-options').open=true;}, activity:()=>awake.sync()});
   setupOfflineStatus();
-  $('b-cloud-qr').onclick = () => {
+  $('b-cloud-qr').onclick = async () => {
+    const field = $('o-cloud-url'), input = field.value;
     const out = $('cloud-qr'), status = $('cloud-status'); out.innerHTML = ''; status.textContent = '';
+    try { await prepareCore(); }
+    catch (error) { if (field.value === input) status.textContent = error.message; return; }
+    if (field.value !== input) return;
     try {
-      const url = new URL($('o-cloud-url').value.trim());
+      const url = new URL(input.trim());
       if (url.protocol !== 'https:' || url.username || url.password) throw new Error('HTTPSの共有リンクを入力してください。');
       out.innerHTML = qr_svg(url.href);
       status.textContent = '相手の標準カメラで読み取ってください。アクセス権は共有サービス側の設定が適用されます。';
@@ -1376,10 +1413,16 @@ async function main() {
   $('f-img').onchange = async (e) => {
     const file = e.target.files[0]; e.target.value = '';
     if (!file) return;
-    const bmp = await createImageBitmap(file);
-    const txt = await decodeFrom(bmp, bmp.width, bmp.height);
-    if (!txt) return scanErr('画像からQRが見つかりませんでした');
-    await handleCode(txt);
+    const attempt = scanGeneration;
+    let bmp;
+    try {
+      bmp = await createImageBitmap(file);
+      const txt = await decodeFrom(bmp, bmp.width, bmp.height);
+      if (attempt !== scanGeneration) return;
+      if (!txt) return scanErr('画像からQRが見つかりませんでした');
+      await handleCode(txt);
+    } catch (error) { if (attempt === scanGeneration) scanErr(error.message); }
+    finally { bmp?.close(); }
   };
   $('b-paste').onclick = async () => { const t = $('t-paste').value.trim(); if (!(await handleCode(t))) scanErr('コードが正しくありません'); };
   $('b-text').onclick = sendText;
@@ -1409,6 +1452,7 @@ async function main() {
     const link = location.hash;
     history.replaceState(null, '', location.pathname);
     if (pc || dc || workerSession) reset();
+    else stopScan();
     scanMode = 'offer';
     handleCode(link).then((ok) => { if (!ok) reset('QRのコードが正しくありません'); });
   };
@@ -1447,7 +1491,7 @@ main();
 
 // test hook (used by automated tests only)
 window.__qd = {
-  sendText, decodeFrom, offerFiles, qr_svg, qr_decode_rgba, startHost,
+  sendText, decodeFrom, offerFiles, qr_svg, qr_decode_rgba, startHost, prepareCore,
   setLanes: (n) => { $('o-lanes').innerHTML += `<option value="${n}">${n}</option>`; $('o-lanes').value = String(n); },
   probe: (files) => probe(files), lanes: () => lanes.length, code: () => myCode, peers: () => peers.map((p) => p.name), canResume,
   dropLink: () => { for (const x of extra) x.close(); pc && pc.close(); },   // simulate the network going away
