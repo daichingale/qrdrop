@@ -304,6 +304,19 @@ select { font-size: 14px; }
   border-radius: 7px;
   font-size: 13px;
 }
+.opt-dialog {
+  width: min(calc(100% - 24px), 620px);
+  max-height: calc(100dvh - 24px);
+  padding: clamp(12px, 3vw, 24px);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--card);
+  color: var(--fg);
+}
+.opt-dialog::backdrop { background: #060b15d9; }
+.opt-dialog-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.opt-dialog-header h2 { margin: 0; font-size: clamp(16px, 3vw, 22px); }
+.opt-dialog .qr { width: min(100%, 65dvh); margin: 14px auto 8px; }
 video { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: #060a11; border-radius: 12px; }
 video.mirror { transform: scaleX(-1); }
 .scanbox { position: relative; width: min(100%, 370px); margin: 14px auto; overflow: hidden; border-radius: 12px; }

@@ -53,12 +53,22 @@ export async function finishOptical(state) {
 }
 export function initOptical(qrSvg,decode,{prepareQr=()=>{},beforeCamera=()=>{},beforeUse=()=>{},showIncoming=()=>{},activity=()=>{}}={}) {
   const $=id=>document.getElementById(id),panel=$('optical-transfer'),status=$('opt-status'),video=$('opt-video');
+  const dialog=$('opt-dialog'),preview=$('opt-preview'),enlarge=$('opt-enlarge'),qr=$('opt-qr');
+  enlarge.onclick=()=>{
+    if (!qr.firstElementChild || dialog.open) return;
+    dialog.showModal();
+    $('opt-dialog-preview').append(preview);
+  };
+  $('opt-shrink').onclick=()=>dialog.close();
+  dialog.addEventListener('close',()=>{
+    if (!dialog.open) $('opt-inline').append(preview);
+  });
   let camera=null,timer=null,generation=0,frames=[],index=0,playing=false,state=null,saved=null,scanner=null;
   const say=t=>{status.textContent=t;};
   const buttons=()=>{const enabled=frames.length>0;$('opt-pause').disabled=!enabled;$('opt-prev').disabled=!enabled;$('opt-next').disabled=!enabled;$('opt-pause').textContent=playing?'QRの切り替えを一時停止':'QRの切り替えを再開';};
-  const stop=()=>{generation++;clearTimeout(timer);timer=null;playing=false;if(camera)camera.getTracks().forEach(t=>t.stop());camera=null;video.srcObject=null;video.hidden=true;$('opt-qr').innerHTML='';buttons();activity();};
+  const stop=()=>{generation++;clearTimeout(timer);timer=null;playing=false;if(camera)camera.getTracks().forEach(t=>t.stop());camera=null;video.srcObject=null;video.hidden=true;qr.innerHTML='';enlarge.hidden=true;if(dialog.open)dialog.close();buttons();activity();};
   const clearSave=()=>{if(saved)URL.revokeObjectURL(saved);saved=null;$('opt-save').classList.add('hidden');$('opt-save').removeAttribute('href');$('opt-output').hidden=true;$('opt-output').value='';};
-  const draw=()=>{$('opt-qr').innerHTML=qrSvg(frames[index]);$('opt-number').textContent=`QR ${index+1} / ${frames.length} · 読み落としは次の周回で集められます`;};
+  const draw=()=>{qr.innerHTML=qrSvg(frames[index]);enlarge.hidden=typeof dialog.showModal!=='function';$('opt-number').textContent=`QR ${index+1} / ${frames.length} · 読み落としは次の周回で集められます`;};
   const cycle=()=>{clearTimeout(timer);if(!playing||document.hidden)return;timer=setTimeout(()=>{index=(index+1)%frames.length;draw();cycle();},Number($('opt-speed').value)||1200);};
   $('opt-send').onclick=async()=>{
     beforeUse();stop();const run=generation;clearSave();frames=[];$('opt-qr').innerHTML='';$('opt-number').textContent='';buttons();
@@ -115,6 +125,7 @@ export function initOptical(qrSvg,decode,{prepareQr=()=>{},beforeCamera=()=>{},b
   $('opt-stop').onclick=()=>{stop();say('停止しました。受信した部分はこの画面を開いている間だけ保持します。');};
   $('opt-clear').onclick=()=>{stop();state=null;clearSave();$('opt-progress').value=0;say('受信を初期化しました。「カメラで受け取る」を押してください。');};
   panel.addEventListener('toggle',()=>{if(!panel.open)stop();else beforeUse();});
+  $('advanced-options').addEventListener('toggle',()=>{if(!$('advanced-options').open)stop();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)stop();});
   buttons();return {stop,active:()=>!!(camera||playing),receiveQr:async code=>{state=collectOptical(state,code);showIncoming();panel.open=true;await $('opt-receive').onclick();}};
 }
