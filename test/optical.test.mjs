@@ -66,3 +66,57 @@ test('single optical QR detected by common receive flow decrypts without reopeni
     assert.equal(shown,1);assert.equal(cameraCalls,0);assert.equal(element('opt-output').value,'automatic QR');assert.match(element('opt-status').textContent,/受信完了/);element('opt-clear').onclick();
   }finally{for(const [key,value]of Object.entries(old))Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});}
 });
+
+test('enlarged optical QR reuses the preview and closes when display stops', async () => {
+  const originalDocument = globalThis.document;
+  const elements = new Map();
+  let rendering = 0;
+  const element = id => {
+    if (!elements.has(id)) {
+      const events = new Map();
+      elements.set(id, {
+        files: [], value: '', textContent: '', hidden: true,
+        firstElementChild: null,
+        set innerHTML(markup) { this.firstElementChild = markup ? {} : null; },
+        classList: {add() {}, remove() {}},
+        removeAttribute() {},
+        append(child) { child.parentElement = this; },
+        addEventListener(type, callback) { events.set(type, callback); },
+        showModal() { this.open = true; },
+        close() { this.open = false; events.get('close')(); },
+      });
+    }
+    return elements.get(id);
+  };
+  globalThis.document = {getElementById: element, addEventListener() {}};
+  try {
+    const controller = initOptical(() => { rendering++; return '<svg/>'; }, async () => '');
+    const preview = element('opt-preview');
+    const modal = element('opt-dialog');
+    const enlarge = element('opt-enlarge');
+    assert.equal(enlarge.hidden, true);
+    enlarge.onclick();
+    assert.ok(!modal.open);
+
+    element('opt-text').value = '送信テスト'.repeat(60);
+    await element('opt-send').onclick();
+    assert.equal(enlarge.hidden, false);
+    enlarge.onclick();
+    assert.equal(modal.open, true);
+    assert.equal(preview.parentElement, element('opt-dialog-preview'));
+    element('opt-next').onclick();
+    assert.ok(rendering > 1);
+    assert.match(element('opt-number').textContent, /^QR 2 \/ /);
+    element('opt-shrink').onclick();
+    assert.equal(preview.parentElement, element('opt-inline'));
+
+    enlarge.onclick();
+    controller.stop();
+    assert.equal(modal.open, false);
+    assert.equal(preview.parentElement, element('opt-inline'));
+    assert.equal(element('opt-qr').firstElementChild, null);
+    assert.equal(enlarge.hidden, true);
+  } finally {
+    globalThis.document = originalDocument;
+  }
+});

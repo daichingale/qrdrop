@@ -87,11 +87,16 @@
             <label>送る短文<textarea id="opt-text" maxlength="32768" placeholder="Wi-Fiなしで渡したい短文"></textarea></label>
             <label>または小さいファイル（選択すると短文より優先）<input id="opt-file" type="file" style="max-width:100%"></label>
             <button id="opt-send">QRにして表示する</button>
-            <div id="opt-qr" class="qr"></div>
-            <p id="opt-number" class="status"></p>
-            <label>QRの切り替え間隔<select id="opt-speed"><option value="1200">標準（1.2秒）</option><option value="2000">ゆっくり（2秒）</option></select></label>
-            <button id="opt-pause" class="sec" disabled>QRの切り替えを一時停止</button>
-            <div class="row"><button id="opt-prev" class="sec" disabled>前のQR</button><button id="opt-next" class="sec" disabled>次のQR</button></div>
+            <button id="opt-enlarge" class="sec" aria-haspopup="dialog" hidden>QRを大きく表示</button>
+            <div id="opt-inline">
+              <div id="opt-preview" class="stack">
+                <div id="opt-qr" class="qr"></div>
+                <p id="opt-number" class="status"></p>
+                <label>QRの切り替え間隔<select id="opt-speed"><option value="1200">標準（1.2秒）</option><option value="2000">ゆっくり（2秒）</option></select></label>
+                <button id="opt-pause" class="sec" disabled>QRの切り替えを一時停止</button>
+                <div class="row"><button id="opt-prev" class="sec" disabled>前のQR</button><button id="opt-next" class="sec" disabled>次のQR</button></div>
+              </div>
+            </div>
             <button id="opt-receive">カメラで受け取る / 続きから再開</button>
             <video id="opt-video" playsinline muted hidden></video>
             <progress id="opt-progress" value="0" max="1" style="width:100%" aria-label="QR受信進捗"></progress>
@@ -250,8 +255,16 @@
   </section>
 
   <details class="card" id="connection-diagnostics" hidden><summary>接続診断（端末内だけで表示）</summary><pre id="diagnosis-text" style="white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px"></pre><p id="worker-diagnosis" aria-live="polite"></p><button id="b-copy-diagnosis" class="sec">診断をコピー</button><p>コピーした内容は送信されません。必要な相手に自分で共有できます。学校の通信制限が原因とは、この診断だけでは断定できません。</p></details>
+  <dialog id="opt-dialog" class="opt-dialog" aria-labelledby="opt-dialog-title">
+    <div class="opt-dialog-header">
+      <h2 id="opt-dialog-title">読み取り用QR</h2>
+      <button id="opt-shrink" class="sec sm" autofocus>元の表示に戻す</button>
+    </div>
+    <div id="opt-dialog-preview"></div>
+  </dialog>
+
   <footer class="foot">
-    <span>QRDrop <span class="version">2026.12.19.2</span></span>
+    <span>QRDrop <span class="version">2026.12.19.3</span></span>
     <a href="https://github.com/daichingale/qrdrop#仕組み">仕組みとソースコード</a>
   </footer>
 </main>
