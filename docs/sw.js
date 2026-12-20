@@ -1,5 +1,5 @@
 // Offline cache (so the app opens on a hotspot with no internet) + Android share-menu target.
-const C = 'qrdrop-v19';
+const C = 'qrdrop-v20';
 const FILES = ['./', 'ui.css', 'install-app.mjs', 'app.js', 'ice.js', 'connection.js', 'worker-relay.js', 'relay-config.js', 'optical.js', 'https-transfer.js', 'store.js', 'peers.js', 'sink-worker.js', 'pkg/qrdrop_core.js', 'pkg/qrdrop_core_bg.wasm',
   'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 const assets = new Map(FILES.map(file => {

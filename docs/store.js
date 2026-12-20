@@ -95,10 +95,13 @@ function memSink(type) {
 // BLAKE3 over name, size, mtime, and the first and last 64 KB.
 export async function fileId(f) {
   const h = new Hasher();
-  h.update(new TextEncoder().encode(`${f.name}\0${f.size}\0${f.lastModified || 0}\0`));
-  const K = 64 * 1024;
-  h.update(new Uint8Array(await f.slice(0, K).arrayBuffer()));
-  if (f.size > K) h.update(new Uint8Array(await f.slice(Math.max(K, f.size - K)).arrayBuffer()));
-  const hex = h.finalize_hex(); h.free();
-  return hex.slice(0, 32);
+  try {
+    h.update(new TextEncoder().encode(`${f.name}\0${f.size}\0${f.lastModified || 0}\0`));
+    const K = 64 * 1024;
+    h.update(new Uint8Array(await f.slice(0, K).arrayBuffer()));
+    if (f.size > K) h.update(new Uint8Array(await f.slice(Math.max(K, f.size - K)).arrayBuffer()));
+    return h.finalize_hex().slice(0, 32);
+  } finally {
+    h.free();
+  }
 }
