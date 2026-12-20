@@ -915,10 +915,20 @@ async function offerFiles(files) {
     return alert2('Cloudflare中継では合計64 MiB・一度に100件まで送れます。');
   }
   outQueue = list;
-  $('c-resume').classList.add('hidden');
   for (const f of list) { f._cancel = null; f._acked = false; f._doneSent = false; f._ui = addItem('↑ ' + f.name, f.size, '準備中…', f); }
-  await Promise.all(list.map(async (f) => { f._id = await fileId(f); }));
+  let ids;
+  try {
+    ids = await Promise.all(list.map(fileId));
+  } catch {
+    if (outQueue !== list) return;
+    outQueue = null;
+    for (const f of list) f._ui.err('送信準備に失敗しました');
+    alert2('ファイルを読み込めませんでした。端末で開けることを確かめ、選び直してください。');
+    return;
+  }
   if (outQueue !== list) return;
+  for (const [index, file] of list.entries()) file._id = ids[index];
+  $('c-resume').classList.add('hidden');
   list.batch = crypto.getRandomValues(new Uint32Array(1))[0];
   send({ t: 'offer', b: list.batch, files: list.map((f) => ({ name: f.name, size: f.size, type: f.type, id: f._id })) });
   for (const f of list) { f._ui.wait('相手の承認待ち…'); f._ui.cancelable(() => cancelOut(f)); }

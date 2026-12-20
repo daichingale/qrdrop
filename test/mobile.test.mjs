@@ -65,7 +65,7 @@ function harness(overrides={}){
     myId:()=> 'test-id',myName:()=> 'Test phone',closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
   Object.assign(context, overrides);
-  runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,sendAll,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{manualLocalOnly=true;$('o-nonet').checked=true;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,sendAll,offerFiles,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{manualLocalOnly=true;$('o-nonet').checked=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
 test('cancel during lazy QR core initialization never starts a connection',async()=>{
@@ -105,6 +105,37 @@ test('joining with a code focuses the input and skips network probing and camera
   await h.api.retryConnection();
   assert.equal(probes,0);
   assert.equal(cameraRequests,0);
+});
+test('a failed file preparation frees the batch so a new send can proceed', async () => {
+  let finishPendingRead;
+  const h = harness({
+    fileId: async file => {
+      if (file.name === 'unreadable.bin') throw Error('file unavailable');
+      if (file.name === 'pending.bin') return new Promise(resolve => { finishPendingRead = resolve; });
+      return 'next-file-id';
+    },
+    setTimeout: () => 0,
+  });
+  const statuses = new Map(), messages = [], notices = [];
+  h.api.setItemRenderer((name, size, message, file) => ({
+    err: text => statuses.set(file.name, text),
+    wait: text => statuses.set(file.name, text),
+    cancelable() {},
+  }));
+  h.el('drop').after = notice => notices.push(notice.textContent);
+  h.api.transfer(null, {readyState:'open',send: message => messages.push(JSON.parse(message))}, null);
+  const file = name => new File(['test'], name);
+  await h.api.offerFiles([file('unreadable.bin'), file('pending.bin')]);
+  assert.match(notices[0], /読み込めません/);
+  assert.match(statuses.get('unreadable.bin'), /失敗/);
+  assert.match(statuses.get('pending.bin'), /失敗/);
+  assert.equal(messages.length, 0);
+
+  await h.api.offerFiles([file('retry.bin')]);
+  finishPendingRead('old-file-id');
+  await tick();
+  assert.match(statuses.get('retry.bin'), /相手の承認待ち/);
+  assert.deepEqual(messages.map(message => message.files.map(file => file.name)), [['retry.bin']]);
 });
 test('actual P2P sender frames mobile file losslessly within 16 KiB including headers',async()=>{
   const h=harness(),core=await load('../docs/pkg/qrdrop_core.js');core.initSync({module:await readFile(new URL('../docs/pkg/qrdrop_core_bg.wasm',import.meta.url))});h.context.Hasher=core.Hasher;
