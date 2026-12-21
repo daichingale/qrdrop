@@ -1026,6 +1026,7 @@ function onMessage(e) {
       id: /^[0-9a-f]{32}$/.test(f.id) ? f.id : b64u(crypto.getRandomValues(new Uint8Array(16))).replace(/[^A-Za-z0-9]/g, 'x'),
     }));
     files.batch = Number(m.b) >>> 0;
+    files.phase = 'waiting';
     inOffer = files;
     const total = inOffer.reduce((a, f) => a + f.size, 0);
     $('in-list').innerHTML = inOffer.map((f) => `<div class="item"><div class="body"><div class="n">${esc(f.name)}</div><div class="m">${fmt(f.size)}</div></div></div>`).join('') +
@@ -1062,7 +1063,22 @@ function onMessage(e) {
 }
 
 function onRemoteCancel(i, b) {
-  if (i === -1 && inOffer && inOffer.batch === b && !busy) { $('c-incoming').classList.add('hidden'); inOffer = null; return; }
+  if (i === -1 && inOffer && inOffer.batch === b) {
+    const offer = inOffer;
+    $('c-incoming').classList.add('hidden');
+    if (offer.phase === 'receiving') {
+      offer.forEach((file, index) => {
+        if (file._fin) return;
+        acceptedIds.delete(file.id);
+        rxStop(index, '相手が送信を取り消しました');
+      });
+    } else {
+      inOffer = null;
+      if (offer.phase === 'checking') busy = false;
+      alert2('相手が送信を取り消しました');
+    }
+    return;
+  }
   if (sending && sending.batch === b && sending[i]) {
     const f = sending[i];
     if (!f._cancel) f._cancel = 'remote';
@@ -1146,12 +1162,16 @@ async function tryFinish(i, s) {
 
 async function acceptIncoming() {
   if (!inOffer || busy) return;
-  const offer = inOffer;
+  const offer = inOffer, channel = dc;
   busy = true;
-  $('c-incoming').classList.add('hidden'); $('c-xfer').classList.remove('hidden');
+  offer.phase = 'checking';
+  $('c-incoming').classList.add('hidden');
   const have = await probe(offer.map((f) => ({ id: f.id, size: f.size })));
+  if (inOffer !== offer || dc !== channel) return;
   if (canResume()) {
-    const need = offer.reduce((a, f) => a + f.size - (have[f.id] || 0), 0), free = await freeSpace();
+    const need = offer.reduce((a, f) => a + f.size - (have[f.id] || 0), 0);
+    const free = await freeSpace();
+    if (inOffer !== offer || dc !== channel) return;
     if (free !== null && need > free) {
       busy = false; inOffer = null; send({ t: 'reject' });
       alert2(`空き容量が足りません（必要 ${fmt(need)}・空き ${fmt(free)}）。端末の空きを増やすか、詳細設定の一時保存データを削除してください`);
@@ -1166,6 +1186,7 @@ async function acceptIncoming() {
     if (f._from) f._ui.prog(f._from, null);
     f._ui.cancelable(() => { if (!f._fin) { acceptedIds.delete(f.id); send({ t: 'cancel', b: offer.batch, i }); rxStop(i, '中止しました（もう一度送ってもらうと続きから再開）'); } });
   });
+  offer.phase = 'receiving';
   send({ t: 'accept', b: offer.batch, from });
 }
 

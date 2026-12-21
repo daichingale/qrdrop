@@ -65,7 +65,7 @@ function harness(overrides={}){
     myId:()=> 'test-id',myName:()=> 'Test phone',closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
   Object.assign(context, overrides);
-  runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,sendAll,offerFiles,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{manualLocalOnly=true;$('o-nonet').checked=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,sendAll,offerFiles,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{manualLocalOnly=true;$('o-nonet').checked=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
 test('cancel during lazy QR core initialization never starts a connection',async()=>{
@@ -137,6 +137,73 @@ test('a failed file preparation frees the batch so a new send can proceed', asyn
   assert.match(statuses.get('retry.bin'), /相手の承認待ち/);
   assert.deepEqual(messages.map(message => message.files.map(file => file.name)), [['retry.bin']]);
 });
+test('a withdrawal during receive preparation releases the receiver and discards the pending check', async () => {
+  let finishFirstProbe;
+  const h = harness({
+    canResume: () => false,
+    probe: ([file]) => file.id === 'a'.repeat(32)
+      ? new Promise(resolve => { finishFirstProbe = resolve; })
+      : Promise.resolve({}),
+    setTimeout: () => 0,
+  });
+  const rendered = [], messages = [];
+  h.el('drop').after = () => {};
+  h.api.setItemRenderer(name => { rendered.push(name); return {cancelable() {}}; });
+  h.api.transfer(null, {readyState:'open',send: message => messages.push(JSON.parse(message))}, null);
+  const inbound = message => h.api.onMessage({data: JSON.stringify(message)});
+  inbound({t:'offer',b:10,files:[{name:'withdrawn.txt',size:1,id:'a'.repeat(32)}]});
+  const first = h.api.acceptIncoming();
+  inbound({t:'cancel',b:10,i:-1});
+  inbound({t:'offer',b:11,files:[{name:'next.txt',size:1,id:'b'.repeat(32)}]});
+  await h.api.acceptIncoming();
+  finishFirstProbe({});
+  await first;
+
+  assert.deepEqual(rendered, ['↓ next.txt']);
+  assert.deepEqual(messages.map(({t,b}) => [t,b]), [['accept',11]]);
+});
+
+test('a delayed free-space check cannot affect the next connection after disconnect', async () => {
+  let finishSpaceCheck;
+  const h = harness({
+    canResume: () => true,
+    probe: async () => ({}),
+    freeSpace: () => new Promise(resolve => { finishSpaceCheck = resolve; }),
+    setTimeout: () => 0,
+  });
+  const messages = [], notices = [];
+  h.el('drop').after = notice => notices.push(notice.textContent);
+  h.api.transfer(null, {readyState:'open',close(){},send: message => messages.push(JSON.parse(message))}, null);
+  h.api.onMessage({data:JSON.stringify({t:'offer',b:12,files:[{name:'old.txt',size:1,id:'c'.repeat(32)}]})});
+  const accepting = h.api.acceptIncoming();
+  await tick();
+  h.api.reset();
+  h.api.transfer(null, {readyState:'open',send: message => messages.push(JSON.parse(message))}, null);
+  finishSpaceCheck(0);
+  await accepting;
+  assert.deepEqual(messages, []);
+  assert.deepEqual(notices, []);
+});
+
+test('a batch withdrawal crossing approval ends all receive rows and allows another offer', async () => {
+  const h = harness({canResume: () => false,probe: async () => ({})});
+  const messages = [], errors = [];
+  h.api.transfer(null, {readyState:'open',send: message => messages.push(JSON.parse(message))}, null);
+  h.api.setItemRenderer(name => ({cancelable(){},err(){ errors.push(name); }}));
+  const inbound = message => h.api.onMessage({data:JSON.stringify(message)});
+  inbound({t:'offer',b:13,files:[
+    {name:'one.txt',size:1,id:'d'.repeat(32)},
+    {name:'two.txt',size:1,id:'e'.repeat(32)},
+  ]});
+  await h.api.acceptIncoming();
+  inbound({t:'cancel',b:13,i:-1});
+  inbound({t:'offer',b:14,files:[{name:'retry.txt',size:1,id:'d'.repeat(32)}]});
+  assert.deepEqual(messages.map(({t,b}) => [t,b]), [['accept',13]]);
+  await h.api.acceptIncoming();
+  assert.deepEqual(errors, ['↓ one.txt','↓ two.txt']);
+  assert.deepEqual(messages.map(({t,b}) => [t,b]), [['accept',13],['accept',14]]);
+});
+
 test('actual P2P sender frames mobile file losslessly within 16 KiB including headers',async()=>{
   const h=harness(),core=await load('../docs/pkg/qrdrop_core.js');core.initSync({module:await readFile(new URL('../docs/pkg/qrdrop_core_bg.wasm',import.meta.url))});h.context.Hasher=core.Hasher;
   const data=Buffer.alloc(100123);for(let i=0;i<data.length;i++)data[i]=i%251;
