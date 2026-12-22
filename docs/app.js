@@ -1212,6 +1212,7 @@ function fmtTime(sec) {
   return `残り${Math.floor(sec / 3600)}時間${Math.round((sec % 3600) / 60)}分`;
 }
 let savers = [];   // download links of received files, for "save all"
+const previewUrls = new Set();
 function updSaveAll() { $('b-saveall').classList.toggle('hidden', savers.length < 2); }
 
 function textItem(label, v, incoming) {
@@ -1242,7 +1243,18 @@ function addItem(name, size, msg, file) {
   const th = el.querySelector('.thumb');
   const setThumb = (blob) => {
     if (blob && /^image\/(png|jpe?g|gif|webp|avif|bmp)$/i.test(blob.type) && blob.size < 50 * 1024 * 1024) {
-      const img = document.createElement('img'); img.alt = ''; img.onerror = () => { img.remove(); th.textContent = fileBadge(name); }; img.src = URL.createObjectURL(blob); th.textContent = ''; th.append(img);
+      const img = document.createElement('img');
+      const url = URL.createObjectURL(blob);
+      previewUrls.add(url);
+      img.alt = '';
+      img.onerror = () => {
+        if (previewUrls.delete(url)) URL.revokeObjectURL(url);
+        img.remove();
+        th.textContent = fileBadge(name);
+      };
+      img.src = url;
+      th.textContent = '';
+      th.append(img);
     } else th.textContent = fileBadge(name);
   };
   setThumb(file);
@@ -1351,6 +1363,8 @@ function reset(msg, dropped = false) {
   closeDirect();
   stopWorkerRelay();
   for (const x of extra) { try { x.close(); } catch {} }
+  for (const url of previewUrls) URL.revokeObjectURL(url);
+  previewUrls.clear();
   for (const a of savers) URL.revokeObjectURL(a.href);
   savers = []; updSaveAll(); $('o-auto').checked = false;
   extra = []; lanes = [];

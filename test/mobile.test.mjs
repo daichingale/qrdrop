@@ -65,7 +65,7 @@ function harness(overrides={}){
     myId:()=> 'test-id',myName:()=> 'Test phone',closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
   Object.assign(context, overrides);
-  runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,sendAll,offerFiles,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{manualLocalOnly=true;$('o-nonet').checked=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,sendAll,offerFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{manualLocalOnly=true;$('o-nonet').checked=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
 test('cancel during lazy QR core initialization never starts a connection',async()=>{
@@ -202,6 +202,36 @@ test('a batch withdrawal crossing approval ends all receive rows and allows anot
   await h.api.acceptIncoming();
   assert.deepEqual(errors, ['↓ one.txt','↓ two.txt']);
   assert.deepEqual(messages.map(({t,b}) => [t,b]), [['accept',13],['accept',14]]);
+});
+
+test('image preview object URLs are released on decode failure and disconnect', () => {
+  const h = harness();
+  const images = [], revoked = [];
+  let nextUrl = 0;
+  h.context.URL = {
+    createObjectURL: () => 'blob:test-' + ++nextUrl,
+    revokeObjectURL: url => revoked.push(url),
+  };
+  h.el('xfer').prepend = () => {};
+  h.context.document.createElement = tag => {
+    if (tag === 'img') {
+      const image = {remove() {}};
+      images.push(image);
+      return image;
+    }
+    return {querySelector: () => ({append() {}})};
+  };
+  const photo = new File(['test'], 'photo.png', {type:'image/png'});
+  h.api.addItem('photo.png', photo.size, '準備中…', photo);
+  h.api.addItem('damaged.png', photo.size, '準備中…', photo);
+  images[1].onerror();
+  assert.deepEqual(revoked, ['blob:test-2']);
+
+  h.api.reset();
+  assert.deepEqual(revoked, ['blob:test-2','blob:test-1']);
+  images[0].onerror();
+  h.api.reset();
+  assert.deepEqual(revoked, ['blob:test-2','blob:test-1']);
 });
 
 test('actual P2P sender frames mobile file losslessly within 16 KiB including headers',async()=>{
