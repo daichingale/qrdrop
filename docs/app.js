@@ -22,8 +22,8 @@ const LOW = 1 * 1024 * 1024;      // per-lane: resume below this
 const HDR = 16;                   // chunk header: u32 batch id + u32 file index + f64 byte offset
 let LANES = 4;                    // parallel connections opened (1 = main only)
 let ACTIVE = 0;                   // lanes actually used for data (0 = all); tuned automatically per device pair
-let onlineRequested = false, manualLocalOnly = false, automaticSelection = true, selectionGeneration = 0;
-const noNet = () => $('o-nonet').checked || (!onlineRequested && navigator.onLine === false);
+let onlineRequested = false, sessionLocalOnly = false, automaticSelection = true, selectionGeneration = 0;
+const noNet = () => $('o-nonet').checked || sessionLocalOnly || (!onlineRequested && navigator.onLine === false);
 const pack_sdp = (sdp, offer) => packWithRelay(sdp, offer, packLegacy);
 const unpack_sdp = code => unpackWithRelay(code, unpackLegacy);
 const packed_kind = code => kindWithRelay(code, kindLegacy);
@@ -187,8 +187,8 @@ function turnServer() {
   return { urls, username, credential };
 }
 function rtcConfig() {
-  const turn = turnServer();
   if (noNet()) return { iceServers: [] };
+  const turn = turnServer();
   const iceServers = [{ urls:'stun:stun.l.google.com:19302' },{ urls:'stun:stun.cloudflare.com:3478' }];
   if (turn) iceServers.push(turn);
   return { iceServers, iceTransportPolicy: turn && $('o-turn-only').checked ? 'relay' : 'all' };
@@ -285,18 +285,18 @@ async function startAutomaticTransfer(side, method = 'camera') {
   stopAuto();if(pc || dc || workerSession)reset();stopRelay();stopPeerListen();
   const ticket=++selectionGeneration;
   automaticSelection=true;
+  sessionLocalOnly = false;
   if (side === 'guest' && method === 'code') {
     onlineRequested = false;
-    $('o-nonet').checked = manualLocalOnly;
     $('auto-help').hidden = true;
     $('e-core').classList.add('hidden');
     return startScan('offer', method);
   }
   $('auto-status').textContent='接続環境を確認しています…';
-  const plan=await automaticConnectionPlan({localOnly:manualLocalOnly,onlineHint:navigator.onLine,probe:probeAppNetwork});
+  const plan=await automaticConnectionPlan({localOnly:$('o-nonet').checked,onlineHint:navigator.onLine,probe:probeAppNetwork});
   if(ticket!==selectionGeneration)return;
-  $('o-nonet').checked=manualLocalOnly;onlineRequested=!plan.local;
-  $('auto-status').textContent=plan.local?'近くの端末への直接接続を試します。自動返信が届かない場合は、相手の返信QRを読み取ってください。':'使える接続経路を自動で試します。自動返信が届かない場合は、相手の返信QRを読み取ってください。';
+  sessionLocalOnly=plan.local;onlineRequested=!plan.local;
+  $('auto-status').textContent=plan.local?'同じWi-Fiで接続します。相手の返信QRも読み取ってください。':'使える接続経路を自動で試します。自動返信が届かない場合は、相手の返信QRを読み取ってください。';
   $('auto-help').hidden=true;$('e-core').classList.add('hidden');
   if(side==='host')return startHost();
   if(side==='guest')return startScan('offer');
@@ -304,11 +304,11 @@ async function startAutomaticTransfer(side, method = 'camera') {
 }
 
 async function startLocalTransfer(side) {
-  selectionGeneration++;automaticSelection=false;manualLocalOnly=true;
+  selectionGeneration++;automaticSelection=false;
   onlineRequested=false;
   stopAuto();
-  $('o-nonet').checked = true;
   if (pc || dc || workerSession) reset();
+  sessionLocalOnly = true;
   stopRelay();stopPeerListen();
   $('e-core').classList.add('hidden');
   if (side === 'host') return startHost();
@@ -317,9 +317,10 @@ async function startLocalTransfer(side) {
 }
 
 async function startOnlineTransfer(side) {
-  selectionGeneration++;automaticSelection=false;manualLocalOnly=false;
-  onlineRequested=true;$('o-nonet').checked=false;stopAuto();
+  selectionGeneration++;automaticSelection=false;
+  stopAuto();
   if(pc || dc || workerSession)reset();stopRelay();stopPeerListen();
+  onlineRequested=true;sessionLocalOnly=false;
   if(side==='host')return startHost();
   if(side==='guest')return startScan('offer');
   throw Error('接続方法が不正です。');
@@ -330,22 +331,30 @@ async function startHost() {
   lastAttempt={side:'host',local:noNet(),automatic:automaticSelection};
   role = 'host'; viaPeer = null;
   LANES = Math.min(8, Math.max(1, Number($('o-lanes').value) || 4));
-  const secret = !noNet() && workerOrigin ? crypto.getRandomValues(new Uint8Array(32)) : null;
+  const local = noNet();
+  const secret = !local && workerOrigin ? crypto.getRandomValues(new Uint8Array(32)) : null;
   const relayOnly = secret && $('o-worker-only').checked;
   const ticket = selectionGeneration;
-  showQR('<span class="step">1</span>このQRを相手のスマホで読み取る', '接続後はどちらからも送れます。', true);
+  const description = local ? '相手の端末でQRDropの「受け取る」を押し、このQRを読み取ってください。' : '接続後はどちらからも送れます。';
+  showQR('<span class="step">1</span>このQRを相手の端末に見せる', description, true);
   $('show-status').textContent = '接続情報を準備中…';
-  try { await prepareCore(); }
-  catch (error) { if (ticket === selectionGeneration) fail(error.message); return; }
+  const coreReady = prepareCore().catch(error => {
+    if (ticket === selectionGeneration) fail(error.message);
+  });
+  if (!local) await coreReady;
   if (ticket !== selectionGeneration) return;
   if (!relayOnly) {
     try {
       const mine = pc = newPC();
       wireChannel(mine.createDataChannel('qd', { ordered: true }));
-      await mine.setLocalDescription(await mine.createOffer());
-      if (pc !== mine) return;
-      await gathered(mine);
-      if (pc !== mine) return;
+      const candidatesReady = (async () => {
+        const offer = await mine.createOffer();
+        if (pc !== mine) return;
+        await mine.setLocalDescription(offer);
+        if (pc === mine) await gathered(mine);
+      })();
+      await Promise.all([coreReady, candidatesReady]);
+      if (pc !== mine || ticket !== selectionGeneration) return;
       myCode = pack_sdp(mine.localDescription.sdp, true);
     } catch (error) {
       if (ticket !== selectionGeneration) return;
@@ -361,8 +370,8 @@ async function startHost() {
   myLink = joinUrl(myCode, relayKey, secret);
   renderQR(noNet() ? '#c=' + encodeURIComponent(myCode) + '&n=1' : myLink);
   $('show-status').textContent = secret ? '相手の読み取りを待っています。直接接続できない場合は暗号化中継に切り替わります。' :
-    relayKey ? '相手の読み取りを待っています…' : '相手の返信QRを読み取るか、返信コードを貼り付けてください。';
-  $('b-copy').textContent = '参加用リンクをコピー（メッセージで送る場合）';
+    relayKey ? '相手の読み取りを待っています…' : '相手が読み取ったら、下の「返信QRを読み取る」を押してください。';
+  $('b-copy').textContent = local ? '接続リンクをコピー' : '参加用リンクをコピー（メッセージで送る場合）';
   $('reply-actions').classList.toggle('hidden', myCode === '~');
   if (relayKey) relayListen(relayKey).catch(() => {
     if (ticket !== selectionGeneration || !pc) return;
@@ -586,7 +595,7 @@ function peerListen() {
       if (invite && invite.peer === p.id && myId() < p.id) return;   // both called at once: keep ours
       if (pc || dc || workerSession) reset();
       viaPeer = p;
-      if (o.nn) $('o-nonet').checked = true;
+      if (o.nn) sessionLocalOnly = true;
       const deliver = async (code) => relayPost(p.topic, await seal(p.key, { k: 'answer', from: myId(), n: o.n, ts: Date.now(), code }));
       acceptOffer(String(o.code), deliver, p.name).catch((err) => fail(String(err.message || err)));
     } else if (o.k === 'answer' && invite && invite.peer === p.id && invite.n === o.n) {
@@ -621,7 +630,7 @@ async function connectPeer(p, auto = false) {
   try { myCode = pack_sdp(mine.localDescription.sdp, true); }
   catch (e) { return fail('利用できる接続候補がありません。Wi-FiまたはTURN設定・管理者の許可状況を確認してください。'); }
   if (!peerES) peerListen();
-  await relayPost(p.topic, await seal(p.key, { k: 'offer', from: myId(), n: my.n, ts: Date.now(), code: myCode, nn: $('o-nonet').checked ? 1 : 0 }));
+  await relayPost(p.topic, await seal(p.key, { k: 'offer', from: myId(), n: my.n, ts: Date.now(), code: myCode, nn: noNet() ? 1 : 0 }));
   if (pc !== mine || dc?.readyState === 'open') return;
   clearTimeout(inviteTimer);
   inviteTimer = setTimeout(() => {
@@ -790,6 +799,7 @@ async function startScan(mode, method = 'camera') {
   show('scan');
   if (codeOnly) { $('t-paste').focus(); return; }
   $('scan-title').focus();
+  if (noNet()) prepareCore().catch(() => {});
   if ('BarcodeDetector' in window) { try { detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch { detector = null; } }
   try {
     const camera = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 1280 } }, audio: false });
@@ -874,8 +884,8 @@ async function handleCode(raw) {
   if (navigator.vibrate) navigator.vibrate(40);
   try {
     if (scanMode === 'offer') {
-      if(j.mode==='online' && $('o-nonet').checked){fail('外部通信を使わない設定が有効です。ネットを使う相手と接続する場合は、詳細設定でこの制限を解除してから「受け取る」を選び直してください。');return true;}
-      if(j.mode){onlineRequested=j.mode==='online';$('o-nonet').checked=j.mode==='local';}
+      if(j.mode==='online' && $('o-nonet').checked){fail('外部通信を使わない設定が有効です。ネットを使う相手と接続する場合は、ホームで「同じWi-Fiで直接つなぐ」をオフにし、「受け取る」を選び直してください。');return true;}
+      if(j.mode){onlineRequested=j.mode==='online';sessionLocalOnly=j.mode==='local';}
       viaPeer = null;
       if (j.secret && workerOrigin && !noNet()) await acceptWorkerOffer(txt, j.secret);
       else await acceptOffer(txt, j.key && !noNet() ? (c) => relaySend(j.key, c) : null);
@@ -1368,6 +1378,7 @@ function reset(msg, dropped = false) {
   for (const a of savers) URL.revokeObjectURL(a.href);
   savers = []; updSaveAll(); $('o-auto').checked = false;
   extra = []; lanes = [];
+  sessionLocalOnly = false; onlineRequested = false;
   role = null; viaPeer = null; peerInfo = null; outQueue = inOffer = sending = null; rxs = new Map(); rxDone = 0; busy = false;
   $('xfer').innerHTML = ''; $('c-xfer').classList.add('hidden'); $('c-incoming').classList.add('hidden'); $('c-resume').classList.add('hidden');
   show('home');
@@ -1447,7 +1458,7 @@ function main() {
       workerStatus('Cloudflare中継：HTTPS到達可。WebSocketは「Cloudflare中継のみ」で2台接続して確認できます。');
     } catch { workerStatus('Cloudflare中継：HTTPS応答なし。学校回線から中継先に接続できるか確認してください。'); }
   };
-  optical = initOptical(qr_svg, decodeFrom, {prepareQr:prepareCore, beforeCamera:stopScan, beforeUse:()=>{ $('o-nonet').checked=true;stopRelay();stopPeerListen();stopAuto(); }, showIncoming:()=>{stopScan();show('home');$('advanced-options').open=true;}, activity:()=>awake.sync()});
+  optical = initOptical(qr_svg, decodeFrom, {prepareQr:prepareCore, beforeCamera:stopScan, beforeUse:()=>{ sessionLocalOnly=true;stopRelay();stopPeerListen();stopAuto(); }, showIncoming:()=>{stopScan();show('home');$('advanced-options').open=true;}, activity:()=>awake.sync()});
   setupOfflineStatus();
   $('b-cloud-qr').onclick = async () => {
     const field = $('o-cloud-url'), input = field.value;
@@ -1468,7 +1479,20 @@ function main() {
   $('b-host').onclick = () => startAutomaticTransfer('host').catch(e=>fail(String(e.message||e)));
   $('b-guest').onclick = () => startAutomaticTransfer('guest').catch(e=>fail(String(e.message||e)));
   $('b-join-code').onclick = () => startAutomaticTransfer('guest', 'code').catch(e=>fail(String(e.message||e)));
-  $('o-nonet').onchange=()=>{manualLocalOnly=$('o-nonet').checked;onlineRequested=false;stopRelay();stopPeerListen();};
+  const updateLocalGuide = () => { $('local-guide').hidden = !$('o-nonet').checked; };
+  $('o-nonet').onchange = () => {
+    sessionLocalOnly = false;
+    onlineRequested = false;
+    stopRelay();
+    peerListen();
+    updateLocalGuide();
+  };
+  updateLocalGuide();
+  $('b-open-optical').onclick = () => {
+    $('advanced-options').open = true;
+    $('optical-transfer').open = true;
+    $('optical-transfer').querySelector('summary').focus();
+  };
   $('b-retry-home').onclick = $('b-retry-show').onclick = () => Promise.resolve(retryConnection()).catch(e=>fail(String(e.message||e)));
   $('b-copy-diagnosis').onclick = () => navigator.clipboard.writeText([$('diagnosis-text').textContent, $('worker-diagnosis').textContent].filter(Boolean).join('\n')).catch(()=>{});
   $('b-scan-answer').onclick = () => startScan('answer');

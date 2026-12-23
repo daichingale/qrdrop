@@ -139,6 +139,30 @@ svg { vertical-align: middle; }
   letter-spacing: -.065em;
 }
 #connect-card .connect-intro { max-width: 50ch; margin-bottom: 24px; font-size: clamp(14px, 1.5vw, 16px); }
+.local-switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: fit-content;
+  min-height: 44px;
+  margin-bottom: 12px;
+  padding: 6px 12px;
+  border: 1px solid var(--control-line);
+  border-radius: 10px;
+  background: var(--card2);
+  font-weight: 650;
+  cursor: pointer;
+}
+.local-switch input { flex: none; accent-color: var(--acc); }
+.local-switch small { display: block; color: var(--mut); font-size: 12px; }
+.local-guide {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-inline-start: 2px solid var(--acc);
+  background: var(--card2);
+}
+#connect-card .local-guide p { margin: 0 0 6px; }
+.local-guide .text-button { margin-top: 0; }
 .connect-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .connect-action {
   display: grid;
