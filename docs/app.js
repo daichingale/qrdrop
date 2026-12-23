@@ -914,6 +914,24 @@ let busy = false;
 
 function send(o) { if (dc && dc.readyState === 'open') dc.send(JSON.stringify(o)); }
 
+function readDroppedFiles(dataTransfer) {
+  const items = [...(dataTransfer?.items ?? [])].filter(item => item.kind === 'file');
+  if (!items.length) return {files: [...(dataTransfer?.files ?? [])], hasFolder: false};
+
+  const files = [];
+  let hasFolder = false;
+  for (const item of items) {
+    const getEntry = item.getAsEntry ?? item.webkitGetAsEntry;
+    if (getEntry?.call(item)?.isDirectory) {
+      hasFolder = true;
+      continue;
+    }
+    const file = item.getAsFile();
+    if (file) files.push(file);
+  }
+  return {files, hasFolder};
+}
+
 async function offerFiles(files) {
   if (!dc || dc.readyState !== 'open') return;
   if (busy || outQueue) return alert2('前の転送が終わるまでお待ちください');
@@ -1556,8 +1574,9 @@ function main() {
   window.addEventListener('drop', (e) => {
     if (!connected()) return;
     e.preventDefault(); $('drop').classList.remove('over');
-    const fs = [...(e.dataTransfer?.files || [])].filter((f) => f.size > 0 || f.type);  // folders show up as size-0 untyped entries
-    if (fs.length) offerFiles(fs); else alert2('フォルダはそのまま送れません。中のファイルを選んでください');
+    const {files, hasFolder} = readDroppedFiles(e.dataTransfer);
+    if (hasFolder) alert2('フォルダはそのまま送れません。中のファイルを選んでください');
+    if (files.length) offerFiles(files);
   });
   // join links: on first load, and when the page is already open and only the #… part changes
   const joinFromHash = () => {
