@@ -29,6 +29,20 @@
       <div class="card" id="connect-card">
         <h2>QRでファイル転送</h2>
         <p class="connect-intro">スマホやPCに写真・動画・ファイルを送れます。</p>
+        <label class="local-switch">
+          <input type="checkbox" id="o-nonet" aria-controls="local-guide">
+          <span>同じWi-Fiで直接つなぐ<small>インターネット不要</small></span>
+        </label>
+        <div id="local-guide" class="local-guide" hidden>
+          <p>両端末を同じWi-Fiにつなぎ、この設定をオンにしてください。ルーターがなければ、AndroidのWi-Fiテザリングが使える場合にiPhoneをそこへ接続します。</p>
+          <p>送る側のQRを、受け取る側のQRDropで読み取ります。次に、表示された返信QRを送る側で読み取ります。</p>
+          <details class="setup-offline"><summary>オフラインで使う準備</summary>
+            <p>ネットがあるうちに、両端末でQRDropを開いてオフライン保存を確認してください。</p>
+            <p id="offline-ready" role="status">オフライン保存を確認中…</p>
+            <button id="offline-check" class="sec">オフライン保存を確認</button>
+          </details>
+          <button id="b-open-optical" class="text-button">共通のWi-Fiがない場合</button>
+        </div>
         <div class="connect-actions">
           <button id="b-host" class="connect-action">
             <svg class="action-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="6" height="6" rx="1"/><rect x="14.5" y="3.5" width="6" height="6" rx="1"/><rect x="3.5" y="14.5" width="6" height="6" rx="1"/><path d="M14.5 20.5v-6h3m3 0v3m0 3h-3"/></svg>
@@ -42,7 +56,7 @@
           </button>
         </div>
         <button id="b-join-code" class="text-button">コードを貼り付けて参加</button>
-      <p id="auto-status" class="status" role="status">両端末でQRDropを開いてください。つながった後はどちらからも送れます。</p>
+        <p id="auto-status" class="status" role="status">両端末でQRDropを開いてください。つながった後はどちらからも送れます。</p>
       </div>
       <div class="card" id="auto-help" hidden>
         <h2>接続できない場合</h2>
@@ -71,11 +85,6 @@
           <li>もう一方の端末でQRを読み取る</li>
           <li>表示された確認番号を見比べる</li>
         </ol>
-        <details class="setup-offline"><summary>オフラインで使う準備</summary>
-          <p>ネットがない場所で使う前に、両端末でQRDropを開いて保存を確認してください。同じWi-Fiやスマホのテザリングで接続できます。</p>
-          <p id="offline-ready" role="status">オフライン保存を確認中…</p>
-          <button id="offline-check" class="sec">オフライン保存を確認</button>
-        </details>
       </section>
       <details class="card" id="advanced-options"><summary>接続オプション</summary>
         <details class="card" id="optical-transfer">
@@ -135,7 +144,6 @@
         </div>
         <details class="card" id="turn-settings">
           <summary>詳細設定・学校Wi-Fi向け中継</summary>
-          <label class="opt"><span class="t">外部通信を使わない（自動判定より優先）<small>同じWi-Fi・テザリング専用にします。オフ（標準）のときは、状況に応じて既存のSTUNサーバーで外部アドレス候補を探索します。中継を設定しない場合、ファイルは端末どうしで直接送ります</small></span><input type="checkbox" id="o-nonet"></label>
           <div class="opt" style="display:block">
             <div class="t"><b>許可済みTURN中継（任意）</b><small>学校の管理者が許可した中継サーバーを必要な端末で設定し、アプリ内でQRを読み取ってください。設定があれば直接通信と中継を候補にします。TURN/TLSの443番ポートにも対応しますが、学校のネットワークで許可されている場合に限ります。認証情報は画面を閉じると失われます。</small></div>
             <div class="stack" style="margin-top:8px">
@@ -264,7 +272,7 @@
   </dialog>
 
   <footer class="foot">
-    <span>QRDrop <span class="version">2026.12.22.1</span></span>
+    <span>QRDrop <span class="version">2026.12.23.1</span></span>
     <a href="https://github.com/daichingale/qrdrop#仕組み">仕組みとソースコード</a>
   </footer>
 </main>

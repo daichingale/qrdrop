@@ -65,7 +65,7 @@ function harness(overrides={}){
     myId:()=> 'test-id',myName:()=> 'Test phone',closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
   Object.assign(context, overrides);
-  runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,sendAll,offerFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{manualLocalOnly=true;$('o-nonet').checked=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,sendAll,offerFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
 test('cancel during lazy QR core initialization never starts a connection',async()=>{
@@ -277,11 +277,55 @@ test('failed ICE during an accepted transfer preserves remembered-peer auto reco
 });
 
 
+test('local sending gathers Wi-Fi candidates while the QR core is still loading', async () => {
+  let finishCore;
+  let externalProbes = 0;
+  const h = harness({
+    init: () => new Promise(resolve => { finishCore = resolve; }),
+    fetch: async () => { externalProbes++; },
+  });
+  h.context.navigator.onLine = false;
+  h.el('o-turn-url').value = 'turn:incomplete.example';
+  h.api.setManualLocal();
+  const sending = h.api.startAutomaticTransfer('host');
+  await tick();
+  const peer = h.peers[0];
+  assert.ok(peer?.localDescription);
+  assert.equal(peer.getConfiguration().iceServers.length, 0);
+  assert.equal(externalProbes, 0);
+
+  peer.iceGatheringState = 'complete';
+  peer.dispatchEvent(new Event('icegatheringstatechange'));
+  await tick();
+  assert.equal(h.el('show-qr').innerHTML, '');
+  finishCore();
+  await sending;
+  assert.match(h.el('show-qr').innerHTML, /^#c=.*&n=1$/);
+  assert.equal(h.network.length, 0);
+  h.api.reset();
+});
+
+test('cancelling a local attempt during QR loading closes its peer and leaves no QR', async () => {
+  let finishCore;
+  const h = harness({init: () => new Promise(resolve => { finishCore = resolve; })});
+  h.api.setManualLocal();
+  const sending = h.api.startAutomaticTransfer('host');
+  await tick();
+  const peer = h.peers[0];
+  assert.ok(peer);
+  h.api.reset();
+  finishCore();
+  await sending;
+  assert.equal(peer.connectionState, 'closed');
+  assert.equal(h.api.state().pc, null);
+  assert.equal(h.el('show-qr').innerHTML, '');
+});
+
 test('hotspot photo/video entry forces local ICE and an offline app-camera QR, without external listeners',async()=>{
   const h=harness();
   h.el('o-turn-url').value='turns:approved.example:443?transport=tcp';h.el('o-turn-user').value='user';h.el('o-turn-pass').value='password';h.el('o-turn-only').checked=true;
   const task=h.api.startLocalTransfer('host');await tick();const peer=h.peers[0];
-  assert.equal(h.el('o-nonet').checked,true);assert.equal(peer.getConfiguration().iceServers.length,0);
+  assert.equal(h.el('o-nonet').checked,false);assert.equal(peer.getConfiguration().iceServers.length,0);
   peer.iceGatheringState='complete';peer.dispatchEvent(new Event('icegatheringstatechange'));await task;
   assert.equal(h.network.length,0);assert.match(h.el('show-qr').innerHTML,/^#c=/);assert.match(h.el('show-qr').innerHTML,/&n=1$/);assert.ok(!h.el('show-qr').innerHTML.includes('&k='));h.api.reset();
 });
@@ -303,8 +347,8 @@ test('large P2P video resumes from receiver offset across read slices with exact
 });
 
 
-test('normal mode clears stale local-only setting and ignores unreliable offline hint',async()=>{
-  const h=harness();h.el('o-nonet').checked=true;h.context.navigator.onLine=false;
+test('normal mode clears stale session-local state and ignores unreliable offline hint',async()=>{
+  const h=harness();h.api.setSessionLocal();h.context.navigator.onLine=false;
   const pending=h.api.startOnlineTransfer('host');await tick();const peer=h.peers[0];
   assert.equal(h.el('o-nonet').checked,false);assert.equal(peer.getConfiguration().iceServers.length,2);
   peer.iceGatheringState='complete';peer.dispatchEvent(new Event('icegatheringstatechange'));await pending;
@@ -379,7 +423,7 @@ test('automatic plan respects external-traffic restriction and uses a probe only
   assert.equal((await connection.automaticConnectionPlan({onlineHint:false,probe:async()=>false})).local,true);
 });
 test('automatic entry clears protocol-derived local state and retries with fresh environment detection',async()=>{
-  const h=harness();h.el('o-nonet').checked=true;h.context.navigator.onLine=true;
+  const h=harness();h.api.setSessionLocal();h.context.navigator.onLine=true;
   const pending=h.api.startAutomaticTransfer('host');await tick();let peer=h.peers[0];assert.equal(peer.getConfiguration().iceServers.length,2);
   peer.iceGatheringState='complete';peer.dispatchEvent(new Event('icegatheringstatechange'));await pending;assert.equal(h.api.state().lastAttempt.automatic,true);
   h.context.navigator.onLine=false;h.context.fetch=async()=>{throw Error('offline');};
