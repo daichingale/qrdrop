@@ -818,7 +818,19 @@ async function startScan(mode, method = 'camera') {
   }
 }
 let cvs, ctx;
-async function decodeFrom(src, w, h) {
+const QR_FRAME_LIMIT = 720;
+const QR_SCREENSHOT_TILE_LIMIT = 1280;
+
+function decodeQrRegion(source, x, y, width, height, pixelLimit = QR_FRAME_LIMIT) {
+  const scale = Math.min(1, pixelLimit / Math.max(width, height));
+  cvs.width = Math.max(1, Math.round(width * scale));
+  cvs.height = Math.max(1, Math.round(height * scale));
+  ctx.drawImage(source, x, y, width, height, 0, 0, cvs.width, cvs.height);
+  const frame = ctx.getImageData(0, 0, cvs.width, cvs.height);
+  return qr_decode_rgba(frame.data, cvs.width, cvs.height);
+}
+
+async function decodeFrom(src, w, h, {searchEdges = false} = {}) {
   if (detector) {
     try { const r = await detector.detect(src); if (r.length) return r[0].rawValue; } catch {}
   }
@@ -827,19 +839,24 @@ async function decodeFrom(src, w, h) {
     cvs = document.createElement('canvas');
     ctx = cvs.getContext('2d', { willReadFrequently: true });
   }
-  // pass 1: whole frame, scaled down to 720 px (fast)
-  const s = Math.min(1, 720 / Math.max(w, h));
-  cvs.width = Math.round(w * s); cvs.height = Math.round(h * s);
-  ctx.drawImage(src, 0, 0, cvs.width, cvs.height);
-  let d = ctx.getImageData(0, 0, cvs.width, cvs.height);
-  let r = qr_decode_rgba(d.data, cvs.width, cvs.height);
-  if (r || s === 1) return r;
-  // pass 2: centre square at (near) full resolution, for a phone held far from a webcam
-  const side = Math.round(Math.min(w, h) * 0.75), k = Math.min(1, 720 / side);
-  cvs.width = cvs.height = Math.round(side * k);
-  ctx.drawImage(src, (w - side) / 2, (h - side) / 2, side, side, 0, 0, cvs.width, cvs.height);
-  d = ctx.getImageData(0, 0, cvs.width, cvs.height);
-  return qr_decode_rgba(d.data, cvs.width, cvs.height);
+  const whole = decodeQrRegion(src, 0, 0, w, h);
+  if (whole || Math.max(w, h) <= QR_FRAME_LIMIT) return whole;
+
+  // A phone held far from the webcam often occupies the middle of the frame.
+  const side = Math.max(1, Math.round(Math.min(w, h) * 0.75));
+  const center = decodeQrRegion(src, (w - side) / 2, (h - side) / 2, side, side);
+  if (center || !searchEdges) return center;
+
+  // Screenshots can put the small code anywhere. Overlap crops to include codes across crop edges.
+  const tileWidth = Math.ceil(w / 2), tileHeight = Math.ceil(h / 2);
+  const lastX = w - tileWidth, lastY = h - tileHeight;
+  for (const y of new Set([0, Math.round(lastY / 2), lastY])) {
+    for (const x of new Set([0, Math.round(lastX / 2), lastX])) {
+      const code = decodeQrRegion(src, x, y, tileWidth, tileHeight, QR_SCREENSHOT_TILE_LIMIT);
+      if (code) return code;
+    }
+  }
+  return null;
 }
 async function loop() {
   const attempt = scanGeneration;
@@ -1543,7 +1560,7 @@ function main() {
     let bmp;
     try {
       bmp = await createImageBitmap(file);
-      const txt = await decodeFrom(bmp, bmp.width, bmp.height);
+      const txt = await decodeFrom(bmp, bmp.width, bmp.height, {searchEdges: true});
       if (attempt !== scanGeneration) return;
       if (!txt) return scanErr('画像からQRが見つかりませんでした');
       await handleCode(txt);
