@@ -65,7 +65,7 @@ function harness(overrides={}){
     myId:()=> 'test-id',myName:()=> 'Test phone',closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
   Object.assign(context, overrides);
-  runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,sendAll,offerFiles,readDroppedFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,decodeFrom,sendAll,offerFiles,readDroppedFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
 test('cancel during lazy QR core initialization never starts a connection',async()=>{
@@ -106,6 +106,29 @@ test('joining with a code focuses the input and skips network probing and camera
   assert.equal(probes,0);
   assert.equal(cameraRequests,0);
 });
+test('screenshot scanning checks overlapping edge crops without adding live camera passes', async () => {
+  const h = harness();
+  const regions = [];
+  const canvas = {
+    getContext: () => ({
+      drawImage: (_source, x, y, width, height) => regions.push({x,y,width,height}),
+      getImageData: () => ({data: regions.at(-1)}),
+    }),
+  };
+  h.context.document.createElement = () => canvas;
+  h.context.qr_decode_rgba = (crop, width, height) => {
+    const limit = regions.length <= 2 ? 720 : 1280;
+    assert.ok(width <= limit && height <= limit);
+    return crop.x === 1200 && crop.y === 800 ? 'edge-code' : null;
+  };
+  assert.equal(await h.api.decodeFrom({},2400,1600), null);
+  assert.equal(regions.length, 2);
+  regions.length = 0;
+  assert.equal(await h.api.decodeFrom({},2400,1600,{searchEdges:true}), 'edge-code');
+  assert.equal(regions.length, 11);
+  assert.deepEqual(regions.at(-1), {x:1200,y:800,width:1200,height:800});
+});
+
 test('dragging retains a zero-byte file while leaving out folders and text', () => {
   const h = harness();
   const empty = new File([], 'empty');
