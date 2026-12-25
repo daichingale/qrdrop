@@ -19,6 +19,7 @@ const guessType = (name, type) => type || EXT_TYPES[(/\.([a-z0-9]+)$/i.exec(name
 const READ = 4 * 1024 * 1024;     // read files in 4 MB slices
 const HIGH = 4 * 1024 * 1024;     // per-lane: pause sending above this buffered amount
 const LOW = 1 * 1024 * 1024;      // per-lane: resume below this
+const MAX_TEXT_LENGTH = 100000;
 const HDR = 16;                   // chunk header: u32 batch id + u32 file index + f64 byte offset
 let LANES = 4;                    // parallel connections opened (1 = main only)
 let ACTIVE = 0;                   // lanes actually used for data (0 = all); tuned automatically per device pair
@@ -1095,7 +1096,7 @@ function onMessage(e) {
   } else if (m.t === 'cancel') {
     onRemoteCancel(Number(m.i), m.b);
   } else if (m.t === 'text') {
-    showText(String(m.v || '').slice(0, 100000));
+    showText(String(m.v || '').slice(0, MAX_TEXT_LENGTH));
   } else if (m.t === 'hello') {
     onHello(m);
   } else if (m.t === 'pair') {
@@ -1235,12 +1236,36 @@ async function acceptIncoming() {
   send({ t: 'accept', b: offer.batch, from });
 }
 
+function textSendError(message = '') {
+  const error = $('text-send-error');
+  error.textContent = message;
+  error.classList.toggle('hidden', !message);
+}
+
 function sendText() {
-  const v = $('t-send').value.trim();
-  if (!v || !dc || dc.readyState !== 'open') return;
-  send({ t: 'text', v: v.slice(0, 100000) });
-  $('t-send').value = ''; $('t-send').style.height = '';
-  textItem('↑ 送ったテキスト', v, false);
+  const input = $('t-send');
+  const text = input.value.trim();
+  if (!text) return;
+  if (!dc || dc.readyState !== 'open') {
+    textSendError('送信できません。接続を確認してから、もう一度送ってください。');
+    return;
+  }
+  const payload = text.length <= MAX_TEXT_LENGTH ? JSON.stringify({t:'text',v:text}) : null;
+  const limit = workerSession?.channel === dc ? undefined : pc?.sctp?.maxMessageSize;
+  if (!payload || (Number.isFinite(limit) && limit > 0 && new TextEncoder().encode(payload).length > limit)) {
+    textSendError('テキストが長すぎます。短く分けるか、ファイルとして送ってください。');
+    return;
+  }
+  try {
+    dc.send(payload);
+  } catch {
+    textSendError('送信できませんでした。接続を確認してから、もう一度送ってください。');
+    return;
+  }
+  textSendError();
+  input.value = '';
+  input.style.height = '';
+  textItem('↑ 送ったテキスト', text, false);
 }
 function showText(v) {
   textItem('↓ 受け取ったテキスト', v, true);
@@ -1577,7 +1602,12 @@ function main() {
   $('t-send').onkeydown = (e) => {
     if (e.key === 'Enter' && !e.isComposing && (e.ctrlKey || e.metaKey || (!e.shiftKey && matchMedia('(pointer:fine)').matches))) { e.preventDefault(); sendText(); }
   };
-  $('t-send').oninput = () => { const t = $('t-send'); t.style.height = '46px'; t.style.height = Math.min(160, t.scrollHeight + 2) + 'px'; };
+  $('t-send').oninput = () => {
+    textSendError();
+    const input = $('t-send');
+    input.style.height = '46px';
+    input.style.height = Math.min(160, input.scrollHeight + 2) + 'px';
+  };
   $('f-send').onchange = (e) => { offerFiles(e.target.files); e.target.value = ''; };
   $('f-media').onchange = (e) => { offerFiles(e.target.files); e.target.value = ''; };
   if (IOS) $('ios-note').classList.remove('hidden');
@@ -1615,7 +1645,7 @@ function main() {
     const fs = [...(e.clipboardData?.files || [])];
     if (fs.length) { e.preventDefault(); offerFiles(fs); return; }
     const t = e.clipboardData?.getData('text');
-    if (t) { e.preventDefault(); $('t-send').value = t; $('t-send').focus(); }
+    if (t) { e.preventDefault(); $('t-send').value = t; $('t-send').oninput(); $('t-send').focus(); }
   });
   $('b-reject').onclick = () => { $('c-incoming').classList.add('hidden'); inOffer = null; send({ t: 'reject' }); };
   $('b-close').onclick = () => { stopAuto(); reset(); };

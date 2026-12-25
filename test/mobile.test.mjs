@@ -65,7 +65,7 @@ function harness(overrides={}){
     myId:()=> 'test-id',myName:()=> 'Test phone',closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
   Object.assign(context, overrides);
-  runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,decodeFrom,sendAll,offerFiles,readDroppedFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,decodeFrom,sendAll,sendText,offerFiles,readDroppedFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
 test('cancel during lazy QR core initialization never starts a connection',async()=>{
@@ -146,6 +146,49 @@ test('dragging retains a zero-byte file while leaving out folders and text', () 
   assert.deepEqual(Array.from(fallback.files), [empty]);
   assert.equal(fallback.hasFolder, false);
   assert.equal(h.api.readDroppedFiles({items:[{kind:'string'}]}).files.length, 0);
+});
+
+test('text send keeps the draft when the message will not fit or the channel throws', () => {
+  const h = harness();
+  const sent = [], history = [];
+  const field = h.el('t-send');
+  field.style = {};
+  h.context.document.createElement = () => ({
+    querySelector: selector => selector === '.txt'
+      ? {set textContent(text) { history.push(text); }}
+      : {append() {}},
+  });
+  h.el('xfer').prepend = () => {};
+
+  const peer = {sctp:{maxMessageSize:64}};
+  const channel = {readyState:'open',send: message => sent.push(message)};
+  h.api.transfer(peer, channel, null);
+  const tooManyCharacters = 'x'.repeat(100001);
+  field.value = tooManyCharacters;
+  h.api.sendText();
+  assert.equal(field.value, tooManyCharacters);
+  assert.equal(sent.length, 0);
+
+  const tooManyBytes = '語'.repeat(20);
+  field.value = tooManyBytes;
+  h.api.sendText();
+  assert.equal(field.value, tooManyBytes);
+  assert.match(h.el('text-send-error').textContent, /長すぎ/);
+  assert.equal(sent.length, 0);
+
+  channel.send = () => { throw new Error('connection reset'); };
+  field.value = '下書き';
+  h.api.sendText();
+  assert.equal(field.value, '下書き');
+  assert.match(h.el('text-send-error').textContent, /送信できません/);
+  assert.equal(history.length, 0);
+
+  channel.send = message => sent.push(JSON.parse(message));
+  h.api.sendText();
+  assert.equal(field.value, '');
+  assert.equal(h.el('text-send-error').textContent, '');
+  assert.deepEqual(sent, [{t:'text',v:'下書き'}]);
+  assert.deepEqual(history, ['下書き']);
 });
 
 test('a failed file preparation frees the batch so a new send can proceed', async () => {
