@@ -243,9 +243,10 @@
         <small>ここにドラッグ＆ドロップ・Ctrl+Vで貼り付けても送れます</small>
       </div>
       <div class="sendtext">
-        <textarea id="t-send" rows="1" aria-label="送るURLやテキスト" placeholder="URLやテキストを送る"></textarea>
+        <textarea id="t-send" rows="1" aria-describedby="text-send-error" aria-label="送るURLやテキスト" placeholder="URLやテキストを送る"></textarea>
         <button id="b-text" class="sec">送信</button>
       </div>
+      <p id="text-send-error" class="err hidden" role="alert"></p>
       <label class="toggle"><input type="checkbox" id="o-auto"> この接続中は確認なしで受け取る</label>
       <p class="note">選んだファイルをアプリで再圧縮せず転送します。元形式を保ちたい場合は「ファイル」から選んでください。受信後は保存操作が必要です。</p>
       <p class="note hidden" id="ios-note">iPhoneは画面を消したりアプリを切り替えたりすると通信が止まることがあります。両端末の画面を開いたまま使ってください。ネットなしで切れた場合は、もう一度QRで接続し、表示された再開ボタンから続けてください。</p>
@@ -272,7 +273,7 @@
   </dialog>
 
   <footer class="foot">
-    <span>QRDrop <span class="version">2026.12.24.1</span></span>
+    <span>QRDrop <span class="version">2026.12.25.1</span></span>
     <a href="https://github.com/daichingale/qrdrop#仕組み">仕組みとソースコード</a>
   </footer>
 </main>
