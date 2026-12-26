@@ -782,8 +782,6 @@ let sentBytes = 0;
 // ------------------------------------------------------------------ scanning
 let scanGeneration = 0;
 async function startScan(mode, method = 'camera') {
-  stopScan();
-  const attempt = scanGeneration;
   const codeOnly = method === 'code';
   scanMode = mode;
   if (mode === 'offer') lastAttempt = {side:'guest',local:noNet(),automatic:automaticSelection,method};
@@ -795,11 +793,26 @@ async function startScan(mode, method = 'camera') {
   $('scan-camera').hidden = codeOnly;
   $('scan-code').open = codeOnly;
   $('scan-code').setAttribute('data-entry', method);
-  $('scan-status').textContent = codeOnly ? '' : 'カメラを起動しています…';
-  detector = null;
+  $('b-retry-camera').hidden = true;
   show('scan');
-  if (codeOnly) { $('t-paste').focus(); return; }
+  if (codeOnly) {
+    stopScan();
+    detector = null;
+    $('t-paste').focus();
+    return;
+  }
   $('scan-title').focus();
+  return startScanCamera();
+}
+
+async function startScanCamera() {
+  stopScan();
+  const attempt = scanGeneration;
+  $('e-scan').classList.add('hidden');
+  $('b-retry-camera').hidden = true;
+  $('scan-preview').hidden = false;
+  $('scan-status').textContent = 'カメラを起動しています…';
+  detector = null;
   if (noNet()) prepareCore().catch(() => {});
   if ('BarcodeDetector' in window) { try { detector = new BarcodeDetector({ formats: ['qr_code'] }); } catch { detector = null; } }
   try {
@@ -815,7 +828,10 @@ async function startScan(mode, method = 'camera') {
   } catch (e) {
     if (attempt !== scanGeneration) return;
     stopScan();
-    $('scan-status').textContent = 'カメラを使えません。スクリーンショットかコード貼り付けで読み取れます。';
+    awake.sync();
+    $('scan-preview').hidden = true;
+    $('scan-status').textContent = 'カメラを起動できませんでした。もう一度試すか、スクリーンショットやコードを使ってください。';
+    $('b-retry-camera').hidden = false;
   }
 }
 let cvs, ctx;
@@ -1576,6 +1592,10 @@ function main() {
     }
     reset();
     $(codeOnly ? 'b-join-code' : 'b-guest').focus();
+  };
+  $('b-retry-camera').onclick = () => {
+    $('scan-title').focus();
+    return startScanCamera();
   };
   $('b-img').onclick = () => $('f-img').click();
   $('f-img').onchange = async (e) => {
