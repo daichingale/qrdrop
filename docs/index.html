@@ -199,10 +199,11 @@
     <div class="card work-panel">
       <h2 id="scan-title" tabindex="-1">相手のQRを読み取る</h2>
       <div id="scan-camera">
-        <div class="scanbox"><video id="cam" playsinline muted></video></div>
+        <div class="scanbox" id="scan-preview"><video id="cam" playsinline muted></video></div>
         <p class="status" id="scan-status" role="status"></p>
       </div>
       <div class="stack work-actions">
+        <button id="b-retry-camera" class="sec" hidden>カメラをもう一度起動</button>
         <details id="scan-code" class="plain">
           <summary>コードを貼り付ける</summary>
           <div class="stack scan-code-fields">
@@ -273,7 +274,7 @@
   </dialog>
 
   <footer class="foot">
-    <span>QRDrop <span class="version">2026.12.25.1</span></span>
+    <span>QRDrop <span class="version">2026.12.26.1</span></span>
     <a href="https://github.com/daichingale/qrdrop#仕組み">仕組みとソースコード</a>
   </footer>
 </main>

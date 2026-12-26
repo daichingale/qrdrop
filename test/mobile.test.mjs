@@ -65,7 +65,7 @@ function harness(overrides={}){
     myId:()=> 'test-id',myName:()=> 'Test phone',closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
   Object.assign(context, overrides);
-  runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,decodeFrom,sendAll,sendText,offerFiles,readDroppedFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,startScanCamera,decodeFrom,sendAll,sendText,offerFiles,readDroppedFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
 test('cancel during lazy QR core initialization never starts a connection',async()=>{
@@ -93,6 +93,33 @@ test('cancel while camera permission is pending stops the late camera stream',as
   resolve({getTracks:()=>[{stop(){stopped++;}}]});await scan;
   assert.equal(stopped,1);assert.equal(h.el('cam').srcObject,null);
 });
+test('camera retry preserves the reply code and restores the preview after failure', async () => {
+  const h = harness();
+  const track = {getSettings: () => ({facingMode:'environment'}), stop() {}};
+  const stream = {getTracks: () => [track], getVideoTracks: () => [track]};
+  let attempts = 0;
+  h.context.navigator.mediaDevices.getUserMedia = async () => {
+    if (++attempts === 1) throw new Error('camera unavailable');
+    return stream;
+  };
+  try {
+    await h.api.startScan('answer');
+    assert.equal(h.el('b-retry-camera').hidden, false);
+    assert.equal(h.el('scan-preview').hidden, true);
+    h.el('t-paste').value = 'reply code';
+
+    await h.api.startScanCamera();
+    assert.equal(attempts, 2);
+    assert.equal(h.el('b-retry-camera').hidden, true);
+    assert.equal(h.el('scan-preview').hidden, false);
+    assert.equal(h.el('cam').srcObject, stream);
+    assert.equal(h.el('t-paste').value, 'reply code');
+    assert.match(h.el('scan-title').textContent, /返信QR/);
+  } finally {
+    h.api.reset();
+  }
+});
+
 test('joining with a code focuses the input and skips network probing and camera permission',async()=>{
   let probes=0,cameraRequests=0;
   const h=harness({fetch:async()=>{probes++;}});
