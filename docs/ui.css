@@ -369,6 +369,12 @@ video.mirror { transform: scaleX(-1); }
 .conn .t { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .conn .t b { display: block; font-size: 16px; }
 .conn .t small { display: block; color: var(--mut); font-size: 12.5px; }
+#c-incoming { border-color: var(--acc); }
+#in-list {
+  max-height: min(10rem, 24vh);
+  overflow-y: auto;
+  margin-bottom: 12px;
+}
 #connection-route { text-align: left; margin: 2px 0; font-size: 13px; }
 .code {
   padding: 8px 10px;
