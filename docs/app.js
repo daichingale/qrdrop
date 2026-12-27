@@ -1078,6 +1078,11 @@ async function sendAll(from) {
   }
 }
 
+function hideIncomingRequest() {
+  $('c-incoming').classList.add('hidden');
+  $('incoming-status').textContent = '';
+}
+
 function onMessage(e) {
   if (typeof e.data !== 'string') return onChunk(e.data);
   let m; try { m = JSON.parse(e.data); } catch { return; }
@@ -1090,10 +1095,17 @@ function onMessage(e) {
     files.batch = Number(m.b) >>> 0;
     files.phase = 'waiting';
     inOffer = files;
-    const total = inOffer.reduce((a, f) => a + f.size, 0);
-    $('in-list').innerHTML = inOffer.map((f) => `<div class="item"><div class="body"><div class="n">${esc(f.name)}</div><div class="m">${fmt(f.size)}</div></div></div>`).join('') +
-      `<p style="margin:8px 0 0">合計 ${inOffer.length} 件 · ${fmt(total)}</p>`;
-    if ($('o-auto').checked || inOffer.every((f) => acceptedIds.has(f.id))) acceptIncoming(); else $('c-incoming').classList.remove('hidden');
+    if ($('o-auto').checked || files.every((f) => acceptedIds.has(f.id))) {
+      acceptIncoming();
+    } else {
+      const total = files.reduce((a, f) => a + f.size, 0);
+      $('incoming-total').textContent = `${files.length}件 · 合計 ${fmt(total)}`;
+      const list = $('in-list');
+      list.innerHTML = files.map((f) => `<div class="item"><div class="body"><div class="n">${esc(f.name)}</div><div class="m">${fmt(f.size)}</div></div></div>`).join('');
+      $('c-incoming').classList.remove('hidden');
+      list.scrollTop = 0;
+      $('incoming-status').textContent = `${files.length}件の受け取りリクエストがあります。`;
+    }
     if (navigator.vibrate) navigator.vibrate([60, 60, 60]);
   } else if (m.t === 'accept' && outQueue && outQueue.batch === m.b) {
     sendAll(m.from || {});
@@ -1127,7 +1139,7 @@ function onMessage(e) {
 function onRemoteCancel(i, b) {
   if (i === -1 && inOffer && inOffer.batch === b) {
     const offer = inOffer;
-    $('c-incoming').classList.add('hidden');
+    hideIncomingRequest();
     if (offer.phase === 'receiving') {
       offer.forEach((file, index) => {
         if (file._fin) return;
@@ -1227,7 +1239,7 @@ async function acceptIncoming() {
   const offer = inOffer, channel = dc;
   busy = true;
   offer.phase = 'checking';
-  $('c-incoming').classList.add('hidden');
+  hideIncomingRequest();
   const have = await probe(offer.map((f) => ({ id: f.id, size: f.size })));
   if (inOffer !== offer || dc !== channel) return;
   if (canResume()) {
@@ -1456,7 +1468,7 @@ function reset(msg, dropped = false) {
   extra = []; lanes = [];
   sessionLocalOnly = false; onlineRequested = false;
   role = null; viaPeer = null; peerInfo = null; outQueue = inOffer = sending = null; rxs = new Map(); rxDone = 0; busy = false;
-  $('xfer').innerHTML = ''; $('c-xfer').classList.add('hidden'); $('c-incoming').classList.add('hidden'); $('c-resume').classList.add('hidden');
+  $('xfer').innerHTML = ''; $('c-xfer').classList.add('hidden'); hideIncomingRequest(); $('c-resume').classList.add('hidden');
   show('home');
   $('b-retry-home').classList.toggle('hidden', !lastAttempt);
   const e = $('e-core');
@@ -1667,7 +1679,7 @@ function main() {
     const t = e.clipboardData?.getData('text');
     if (t) { e.preventDefault(); $('t-send').value = t; $('t-send').oninput(); $('t-send').focus(); }
   });
-  $('b-reject').onclick = () => { $('c-incoming').classList.add('hidden'); inOffer = null; send({ t: 'reject' }); };
+  $('b-reject').onclick = () => { hideIncomingRequest(); inOffer = null; send({ t: 'reject' }); };
   $('b-close').onclick = () => { stopAuto(); reset(); };
   // phones pause background tabs: re-listen for remembered devices when we come back
   const foreground = () => {

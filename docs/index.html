@@ -227,6 +227,13 @@
       <div class="t"><b id="peer-name">接続中</b><p class="status" id="connection-route" role="status"></p><small>相手と同じ数字なら安全</small><small id="lanes"></small></div>
       <div class="code" id="safety"></div>
     </div>
+    <p id="incoming-status" class="visually-hidden" role="status"></p>
+    <section class="card hidden" id="c-incoming" aria-labelledby="incoming-title">
+      <h2 id="incoming-title">受け取りリクエスト</h2>
+      <p id="incoming-total"></p>
+      <div id="in-list" tabindex="0" role="region" aria-label="受け取るファイルの一覧"></div>
+      <div class="row"><button id="b-accept">受け取る</button><button class="sec" id="b-reject">断る</button></div>
+    </section>
     <div class="card hidden resume" id="c-resume">
       <span class="t" id="resume-text"></span>
       <button class="sm" id="b-resume">続きを送る</button>
@@ -252,11 +259,6 @@
       <p class="note">選んだファイルをアプリで再圧縮せず転送します。元形式を保ちたい場合は「ファイル」から選んでください。受信後は保存操作が必要です。</p>
       <p class="note hidden" id="ios-note">iPhoneは画面を消したりアプリを切り替えたりすると通信が止まることがあります。両端末の画面を開いたまま使ってください。ネットなしで切れた場合は、もう一度QRで接続し、表示された再開ボタンから続けてください。</p>
     </div>
-    <div class="card hidden" id="c-incoming">
-      <h2>受け取りリクエスト</h2>
-      <div id="in-list"></div>
-      <div class="row" style="margin-top:12px"><button id="b-accept">受け取る</button><button class="sec" id="b-reject">断る</button></div>
-    </div>
     <div class="card hidden" id="c-xfer">
       <h2><span class="grow">転送履歴</span><button class="sec sm hidden" id="b-saveall">すべて保存</button></h2>
       <div id="xfer"></div>
@@ -274,7 +276,7 @@
   </dialog>
 
   <footer class="foot">
-    <span>QRDrop <span class="version">2026.12.26.1</span></span>
+    <span>QRDrop <span class="version">2026.12.27.1</span></span>
     <a href="https://github.com/daichingale/qrdrop#仕組み">仕組みとソースコード</a>
   </footer>
 </main>

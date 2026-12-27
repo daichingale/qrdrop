@@ -249,6 +249,11 @@ test('a failed file preparation frees the batch so a new send can proceed', asyn
   assert.match(statuses.get('retry.bin'), /相手の承認待ち/);
   assert.deepEqual(messages.map(message => message.files.map(file => file.name)), [['retry.bin']]);
 });
+test('incoming file decisions sit directly under the connection details and before sending', async () => {
+  const html = await readFile(new URL('../docs/index.html', import.meta.url), 'utf8');
+  assert.match(html, /id="v-conn"[\s\S]*id="safety"[\s\S]*id="incoming-status" class="visually-hidden" role="status"[\s\S]*id="c-incoming"[\s\S]*id="in-list" tabindex="0"[\s\S]*id="b-accept"[\s\S]*id="b-reject"[\s\S]*id="f-media"/);
+});
+
 test('a withdrawal during receive preparation releases the receiver and discards the pending check', async () => {
   let finishFirstProbe;
   const h = harness({
@@ -263,8 +268,14 @@ test('a withdrawal during receive preparation releases the receiver and discards
   h.api.setItemRenderer(name => { rendered.push(name); return {cancelable() {}}; });
   h.api.transfer(null, {readyState:'open',send: message => messages.push(JSON.parse(message))}, null);
   const inbound = message => h.api.onMessage({data: JSON.stringify(message)});
+  h.el('in-list').scrollTop = 100;
   inbound({t:'offer',b:10,files:[{name:'withdrawn.txt',size:1,id:'a'.repeat(32)}]});
+  assert.equal(h.el('incoming-status').textContent, '1件の受け取りリクエストがあります。');
+  assert.equal(h.el('incoming-total').textContent, '1件 · 合計 1 B');
+  assert.equal(h.el('in-list').scrollTop, 0);
+  assert.deepEqual(messages, []);
   const first = h.api.acceptIncoming();
+  assert.equal(h.el('incoming-status').textContent, '');
   inbound({t:'cancel',b:10,i:-1});
   inbound({t:'offer',b:11,files:[{name:'next.txt',size:1,id:'b'.repeat(32)}]});
   await h.api.acceptIncoming();
