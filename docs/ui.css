@@ -358,7 +358,8 @@ video.mirror { transform: scaleX(-1); }
 #https-qr svg { display: block; width: 100%; height: auto; padding: 10px; background: white; border-radius: 12px; }
 #https-transfer input[type=file] { max-width: 100%; }
 #https-save { display: block; padding: 14px; }
-#t-paste { min-height: 72px; font-family: ui-monospace, monospace; }
+#t-paste, #qr-copy-value { min-height: 72px; font-family: ui-monospace, monospace; }
+#qr-copy-value { margin: 6px 0; }
 #scan-code[data-entry=code] { padding: 0; background: none; border: 0; }
 #scan-code[data-entry=code] > summary { display: none; }
 .scan-code-fields { margin-top: 8px; }

@@ -184,6 +184,12 @@
       <p class="status" id="show-status" role="status"></p>
       <div class="stack work-actions">
         <button class="sec" id="b-copy">コードをコピー</button>
+        <p class="status" id="qr-copy-status" role="status"></p>
+        <div id="qr-copy-fallback" hidden>
+          <label for="qr-copy-value">接続コードまたは参加用リンク</label>
+          <textarea id="qr-copy-value" rows="3" readonly spellcheck="false" aria-describedby="qr-copy-help"></textarea>
+          <p id="qr-copy-help">欄を長押しするか、キーボードで全選択してコピーしてください。</p>
+        </div>
         <div id="reply-actions" class="row hidden">
           <button id="b-scan-answer" class="sec">返信QRを読み取る</button>
           <button id="b-answer-code" class="sec">返信コードを貼る</button>
@@ -276,7 +282,7 @@
   </dialog>
 
   <footer class="foot">
-    <span>QRDrop <span class="version">2026.12.27.1</span></span>
+    <span>QRDrop <span class="version">2026.12.28.1</span></span>
     <a href="https://github.com/daichingale/qrdrop#仕組み">仕組みとソースコード</a>
   </footer>
 </main>
