@@ -165,7 +165,12 @@ async function acceptWorkerOffer(code, secret) {
 }
 
 // ------------------------------------------------------------------ views
+let qrCopyAttempt = 0;
+
 function show(v) {
+  qrCopyAttempt++;
+  $('qr-copy-status').textContent = '';
+  hideManualQrCode();
   if (v !== 'home') optical?.stop();
   for (const s of ['home', 'show', 'scan', 'conn']) $('v-' + s).classList.toggle('hidden', s !== v);
   window.scrollTo(0, 0);
@@ -454,6 +459,35 @@ function showQR(title, desc, withQR) {
 function renderQR(text) {
   $('show-qr').innerHTML = qr_svg(text);
   $('b-copy').disabled = false;
+}
+
+function hideManualQrCode() {
+  $('qr-copy-fallback').hidden = true;
+  $('qr-copy-value').value = '';
+}
+
+async function copyQrCode() {
+  const text = myLink || myCode;
+  if (!text) return;
+  const attempt = ++qrCopyAttempt;
+  const status = $('qr-copy-status');
+  status.textContent = '';
+  try {
+    await navigator.clipboard.writeText(text);
+    if (attempt !== qrCopyAttempt) return;
+    hideManualQrCode();
+    status.textContent = 'コピーしました。';
+  } catch {
+    if (attempt !== qrCopyAttempt) return;
+    const field = $('qr-copy-value');
+    field.value = text;
+    $('qr-copy-fallback').hidden = false;
+    status.textContent = '自動でコピーできませんでした。下の欄からコピーしてください。';
+    if (document.activeElement === $('b-copy') || document.activeElement === document.body) {
+      field.focus();
+      field.select();
+    }
+  }
 }
 
 // The code and the one-time key ride in the URL fragment (#…), which browsers never send to any server.
@@ -1585,14 +1619,7 @@ function main() {
   $('b-copy-diagnosis').onclick = () => navigator.clipboard.writeText([$('diagnosis-text').textContent, $('worker-diagnosis').textContent].filter(Boolean).join('\n')).catch(()=>{});
   $('b-scan-answer').onclick = () => startScan('answer');
   $('b-answer-code').onclick = () => startScan('answer', 'code');
-  $('b-copy').onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(myLink || myCode);
-      $('show-status').textContent = 'コピーしました';
-    } catch {
-      $('show-status').textContent = 'コピーできませんでした。クリップボードの設定を確認するか、QRをお使いください。';
-    }
-  };
+  $('b-copy').onclick = copyQrCode;
   $('b-cancel1').onclick = () => { reset(); $('b-host').focus(); };
   $('b-cancel2').onclick = () => {
     const codeOnly = $('scan-camera').hidden;

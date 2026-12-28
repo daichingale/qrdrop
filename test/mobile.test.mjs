@@ -65,9 +65,58 @@ function harness(overrides={}){
     myId:()=> 'test-id',myName:()=> 'Test phone',closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
   Object.assign(context, overrides);
-  runInNewContext(appSource+`;globalThis.api={startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,startScanCamera,decodeFrom,sendAll,sendText,offerFiles,readDroppedFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={copyQrCode,show,showCopyPayload:(code,link='')=>{myCode=code;myLink=link;},startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,startScanCamera,decodeFrom,sendAll,sendText,offerFiles,readDroppedFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
+test('clipboard failure exposes the exact local join link or the reply code for manual copy', async () => {
+  const h = harness();
+  const field = h.el('qr-copy-value');
+  h.context.document.activeElement = h.el('b-copy');
+  field.select = () => { field.selected = true; };
+  h.el('show-status').textContent = '相手の読み取りを待っています…';
+  const offlineLink = 'https://approved.example/#c=QD1%7Coffer&n=1';
+  h.api.showCopyPayload('QD1|offer', offlineLink);
+  h.context.navigator.clipboard = {writeText: async () => { throw new Error('denied'); }};
+  await h.api.copyQrCode();
+  assert.equal(h.el('qr-copy-fallback').hidden, false);
+  assert.equal(field.value, offlineLink);
+  assert.ok(field.focused && field.selected);
+  assert.match(h.el('qr-copy-status').textContent, /下の欄からコピー/);
+  assert.equal(h.el('show-status').textContent, '相手の読み取りを待っています…');
+
+  h.api.show('scan');
+  assert.equal(h.el('qr-copy-fallback').hidden, true);
+  assert.equal(field.value, '');
+  assert.equal(h.el('qr-copy-status').textContent, '');
+  h.api.showCopyPayload('QD1|reply');
+  delete h.context.navigator.clipboard;
+  await h.api.copyQrCode();
+  assert.equal(field.value, 'QD1|reply');
+
+  let copied;
+  h.context.navigator.clipboard = {writeText: async text => { copied = text; }};
+  await h.api.copyQrCode();
+  assert.equal(copied, 'QD1|reply');
+  assert.equal(h.el('qr-copy-fallback').hidden, true);
+  assert.equal(field.value, '');
+  assert.equal(h.el('qr-copy-status').textContent, 'コピーしました。');
+});
+
+test('a clipboard response from an earlier QR screen cannot reveal an old code', async () => {
+  const h = harness();
+  let deny;
+  h.api.showCopyPayload('QD1|old');
+  h.context.navigator.clipboard = {writeText: () => new Promise((_, reject) => { deny = reject; })};
+  const pending = h.api.copyQrCode();
+  h.api.show('show');
+  h.api.showCopyPayload('QD1|new');
+  deny(new Error('denied'));
+  await pending;
+  assert.equal(h.el('qr-copy-fallback').hidden, true);
+  assert.equal(h.el('qr-copy-value').value, '');
+  assert.equal(h.el('qr-copy-status').textContent, '');
+});
+
 test('cancel during lazy QR core initialization never starts a connection',async()=>{
   let release;
   const h=harness({init:()=>new Promise(resolve=>{release=resolve;})});
