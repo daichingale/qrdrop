@@ -65,7 +65,7 @@ function harness(overrides={}){
     myId:()=> 'test-id',myName:()=> 'Test phone',closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
   Object.assign(context, overrides);
-  runInNewContext(appSource+`;globalThis.api={copyQrCode,show,showCopyPayload:(code,link='')=>{myCode=code;myLink=link;},startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,startScanCamera,decodeFrom,sendAll,sendText,offerFiles,readDroppedFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={prepareCore,copyQrCode,show,showCopyPayload:(code,link='')=>{myCode=code;myLink=link;},startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,startScanCamera,decodeFrom,sendAll,sendText,offerFiles,readDroppedFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
 test('clipboard failure exposes the exact local join link or the reply code for manual copy', async () => {
@@ -115,6 +115,36 @@ test('a clipboard response from an earlier QR screen cannot reveal an old code',
   assert.equal(h.el('qr-copy-fallback').hidden, true);
   assert.equal(h.el('qr-copy-value').value, '');
   assert.equal(h.el('qr-copy-status').textContent, '');
+});
+
+test('temporary QR core failure allows connection retry and shares the successful initialization', async () => {
+  let starts = 0;
+  let finish;
+  const h = harness({init: () => {
+    starts++;
+    if (starts === 1) return Promise.reject(new Error('fetch failed'));
+    return new Promise(resolve => { finish = resolve; });
+  }});
+  h.el('o-nonet').checked = true;
+  await h.api.startHost();
+  assert.match(h.el('e-core').textContent, /QR転送の準備ができませんでした/);
+  assert.equal(h.api.state().pc, null);
+
+  const retry = h.api.retryConnection();
+  const reader = h.api.prepareCore();
+  reader.catch(() => {});
+  assert.equal(starts, 2);
+  await tick();
+  const peer = h.peers.at(-1);
+  peer.iceGatheringState = 'complete';
+  peer.dispatchEvent(new Event('icegatheringstatechange'));
+  finish();
+  await Promise.all([retry, reader]);
+  assert.match(h.api.state().myLink, /[&]n=1$/);
+  assert.equal(h.network.length, 0);
+  await h.api.prepareCore();
+  assert.equal(starts, 2);
+  h.api.reset();
 });
 
 test('cancel during lazy QR core initialization never starts a connection',async()=>{
