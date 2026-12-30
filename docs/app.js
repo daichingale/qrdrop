@@ -32,7 +32,8 @@ const packed_kind = code => kindWithRelay(code, kindLegacy);
 let corePromise;
 function prepareCore() {
   return corePromise ??= init().catch(cause => {
-    throw new Error('QR転送の準備ができませんでした。オンラインで開き直してください。', { cause });
+    corePromise = undefined;
+    throw new Error('QR転送の準備ができませんでした。通信状況を確認して、もう一度お試しください。', { cause });
   });
 }
 
