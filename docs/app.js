@@ -1488,7 +1488,7 @@ function reset(msg, dropped = false) {
   stopScan(); stopRelay(); clearTimeout(inviteTimer); invite = null; relayKey = null; myLink = '';
   // keep partial downloads on disk for resuming
   for (const s of rxs.values()) s.ready.then((k) => k && k.close(false));
-  closeAll();
+  const storageClosed = closeAll();
   if (sending) {
     const left = sending.filter((x) => !x._acked && !x._cancel);
     if (peerInfo && left.length) resumeQueue = { peer: peerInfo.id, files: left };
@@ -1509,14 +1509,23 @@ function reset(msg, dropped = false) {
   const e = $('e-core');
   if (msg) { e.textContent = msg; e.classList.remove('hidden'); } else e.classList.add('hidden');
   peerListen();
-  showUsage();
+  storageClosed.then(showUsage);
   if (dropped && pid && peers.some((p) => p.id === pid) && ((resumeQueue && resumeQueue.peer === pid) || midRx)) {
     autoPeer = pid; autoTries = 0; autoResumed = true;
     $('e-core').classList.add('hidden');
   }
   if (autoPeer) { info(`接続が切れました。自動で再接続して続きを送ります…`); scheduleAuto(); }
 }
+let storeReady;
+
+function storageUsageVisible() {
+  return $('advanced-options').open && $('turn-settings').open && !$('v-home').classList.contains('hidden');
+}
+
 async function showUsage() {
+  if (!storageUsageVisible()) return;
+  await storeReady;
+  if (!storageUsageVisible()) return;
   if (!canResume()) { $('st-usage').textContent = 'このブラウザでは途中からの再開は使えません（受信データはメモリに置きます）'; $('b-clear').classList.add('hidden'); return; }
   try {
     const u = await usage();
@@ -1560,11 +1569,13 @@ function setupOfflineStatus() {
 // ------------------------------------------------------------------ wiring
 function main() {
   if (!window.RTCPeerConnection && !workerOrigin) { $('e-core').textContent = 'このブラウザはWebRTCに対応していません'; $('e-core').classList.remove('hidden'); }
-  initStore((id, err) => {
+  storeReady = initStore((id, err) => {
     if (!inOffer) return;
     const i = inOffer.findIndex((f) => f.id === id);
     if (i >= 0 && !inOffer[i]._fin) { send({ t: 'cancel', b: inOffer.batch, i }); rxStop(i, /quota|short/i.test(err) ? '空き容量が足りません（シークレットモードでは保存できる量が限られます）' : '保存できませんでした'); }
-  }).then(showUsage);
+  });
+  $('advanced-options').addEventListener('toggle', showUsage);
+  $('turn-settings').addEventListener('toggle', showUsage);
   $('o-name').value = myName();
   $('o-name').onchange = () => { setMyName($('o-name').value); $('o-name').value = myName(); };
   try { $('o-remember').checked = localStorage.getItem('qd-remember') !== '0'; } catch {}
