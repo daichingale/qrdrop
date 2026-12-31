@@ -62,12 +62,42 @@ function harness(overrides={}){
   const context={...connection,WORKER_ORIGIN:'',relayEndpoint:()=>null,console,AbortController,TextEncoder,TextDecoder,URL,URLSearchParams,crypto,Uint8Array,DataView,Blob,File,Map,Set,Promise,performance,setTimeout,clearTimeout,
     navigator:{userAgent:'Android',onLine:true,mediaDevices:{}},document:{hidden:false,getElementById:el,createElement:()=>el('canvas')},window:{scrollTo(){}},matchMedia:()=>({matches:false}),location:{origin:'https://approved.example',pathname:'/',hostname:'approved.example'},
     RTCPeerConnection:RTC,init:async()=>{},packWithRelay:()=> 'QD1|test',packLegacy(){},kindLegacy(){},unpackLegacy(){},unpackWithRelay(){},kindWithRelay(){},qr_svg:s=>s,b64u:b=>Buffer.from(b).toString('base64url'),unb64u:s=>new Uint8Array(Buffer.from(s,'base64url')),
-    myId:()=> 'test-id',myName:()=> 'Test phone',closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
+    myId:()=> 'test-id',myName:()=> 'Test phone',async closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
   Object.assign(context, overrides);
-  runInNewContext(appSource+`;globalThis.api={prepareCore,copyQrCode,show,showCopyPayload:(code,link='')=>{myCode=code;myLink=link;},startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,startScanCamera,decodeFrom,sendAll,sendText,offerFiles,readDroppedFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={showUsage,prepareCore,copyQrCode,show,showCopyPayload:(code,link='')=>{myCode=code;myLink=link;},startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,startScanCamera,decodeFrom,sendAll,sendText,offerFiles,readDroppedFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
+test('receive storage is counted only while its settings are visible', async () => {
+  let reads = 0;
+  const h = harness({canResume: () => true, usage: async () => {
+    reads++;
+    return {bytes: 2048, files: 2};
+  }});
+  const options = h.el('advanced-options');
+  const details = h.el('turn-settings');
+  const home = h.el('v-home');
+  let homeHidden = false;
+  home.classList.contains = () => homeHidden;
+
+  await h.api.showUsage();
+  options.open = true;
+  await h.api.showUsage();
+  assert.equal(reads, 0);
+
+  details.open = true;
+  await h.api.showUsage();
+  assert.equal(reads, 1);
+  assert.match(h.el('st-usage').textContent, /2\.0 KB.*2件/);
+
+  options.open = false;
+  await h.api.showUsage();
+  options.open = true;
+  homeHidden = true;
+  await h.api.showUsage();
+  assert.equal(reads, 1);
+});
+
 test('clipboard failure exposes the exact local join link or the reply code for manual copy', async () => {
   const h = harness();
   const field = h.el('qr-copy-value');
