@@ -65,7 +65,7 @@ function harness(overrides={}){
     myId:()=> 'test-id',myName:()=> 'Test phone',async closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
   Object.assign(context, overrides);
-  runInNewContext(appSource+`;globalThis.api={showUsage,prepareCore,copyQrCode,show,showCopyPayload:(code,link='')=>{myCode=code;myLink=link;},startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,startScanCamera,decodeFrom,sendAll,sendText,offerFiles,readDroppedFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={saveAll,addSaver:link=>savers.push(link),showUsage,prepareCore,copyQrCode,show,showCopyPayload:(code,link='')=>{myCode=code;myLink=link;},startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,startScanCamera,decodeFrom,sendAll,sendText,offerFiles,readDroppedFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
 test('receive storage is counted only while its settings are visible', async () => {
@@ -434,6 +434,51 @@ test('a batch withdrawal crossing approval ends all receive rows and allows anot
   await h.api.acceptIncoming();
   assert.deepEqual(errors, ['↓ one.txt','↓ two.txt']);
   assert.deepEqual(messages.map(({t,b}) => [t,b]), [['accept',13],['accept',14]]);
+});
+
+test('save all starts each selected download once and excludes later arrivals', async () => {
+  const callbacks = [], downloads = [];
+  const h = harness({setTimeout: callback => callbacks.push(callback)});
+  const button = h.el('b-saveall');
+  const addFile = name => h.api.addSaver({click: () => downloads.push(name)});
+  addFile('first.txt');
+  addFile('second.txt');
+
+  const saving = h.api.saveAll();
+  assert.equal(button.disabled, true);
+  assert.deepEqual(downloads, ['first.txt']);
+  addFile('later.txt');
+  await h.api.saveAll();
+  callbacks.shift()();
+  await saving;
+
+  assert.deepEqual(downloads, ['first.txt', 'second.txt']);
+  assert.equal(button.disabled, false);
+  assert.equal(button.textContent, 'すべて保存');
+});
+
+test('disconnect stops pending batch downloads without enabling a new session’s active button', async () => {
+  const callbacks = [], downloads = [];
+  const h = harness({setTimeout: callback => callbacks.push(callback)});
+  const button = h.el('b-saveall');
+  const addFile = name => h.api.addSaver({href: 'blob:' + name, click: () => downloads.push(name)});
+  addFile('old-1');
+  addFile('old-2');
+  const first = h.api.saveAll();
+  h.api.reset();
+  assert.equal(button.disabled, false);
+  addFile('new-1');
+  addFile('new-2');
+  const next = h.api.saveAll();
+
+  callbacks.shift()();
+  await first;
+  assert.deepEqual(downloads, ['old-1', 'new-1']);
+  assert.equal(button.disabled, true);
+  callbacks.shift()();
+  await next;
+  assert.deepEqual(downloads, ['old-1', 'new-1', 'new-2']);
+  assert.equal(button.disabled, false);
 });
 
 test('image preview object URLs are released on decode failure and disconnect', () => {

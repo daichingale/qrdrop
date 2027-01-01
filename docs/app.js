@@ -1348,6 +1348,28 @@ let savers = [];   // download links of received files, for "save all"
 const previewUrls = new Set();
 function updSaveAll() { $('b-saveall').classList.toggle('hidden', savers.length < 2); }
 
+function setSavingAll(pending) {
+  const button = $('b-saveall');
+  button.disabled = pending;
+  button.textContent = pending ? '保存を開始中…' : 'すべて保存';
+}
+
+async function saveAll() {
+  if ($('b-saveall').disabled || savers.length < 2) return;
+  const session = savers;
+  const batch = [...session];
+  setSavingAll(true);
+  try {
+    for (const [index, link] of batch.entries()) {
+      if (session !== savers) break;
+      link.click();
+      if (index + 1 < batch.length) await new Promise(resolve => setTimeout(resolve, 350));
+    }
+  } finally {
+    if (session === savers) setSavingAll(false);
+  }
+}
+
 function textItem(label, v, incoming) {
   $('c-xfer').classList.remove('hidden');
   const el = document.createElement('div');
@@ -1499,7 +1521,7 @@ function reset(msg, dropped = false) {
   for (const url of previewUrls) URL.revokeObjectURL(url);
   previewUrls.clear();
   for (const a of savers) URL.revokeObjectURL(a.href);
-  savers = []; updSaveAll(); $('o-auto').checked = false;
+  savers = []; updSaveAll(); setSavingAll(false); $('o-auto').checked = false;
   extra = []; lanes = [];
   sessionLocalOnly = false; onlineRequested = false;
   role = null; viaPeer = null; peerInfo = null; outQueue = inOffer = sending = null; rxs = new Map(); rxDone = 0; busy = false;
@@ -1709,7 +1731,7 @@ function main() {
   window.addEventListener('hashchange', joinFromHash);
   joinFromHash();
   $('b-accept').onclick = acceptIncoming;
-  $('b-saveall').onclick = async () => { for (const a of savers) { a.click(); await new Promise((r) => setTimeout(r, 350)); } };
+  $('b-saveall').onclick = saveAll;
   // PC: Ctrl+V a screenshot or copied file to send it; pasted text goes into the text box
   document.addEventListener('paste', (e) => {
     if ($('v-conn').classList.contains('hidden') || e.target === $('t-send')) return;
