@@ -65,9 +65,48 @@ function harness(overrides={}){
     myId:()=> 'test-id',myName:()=> 'Test phone',async closeAll(){},canResume:()=>false,EventSource:class{constructor(url){network.push(url);}close(){}},
   };
   Object.assign(context, overrides);
-  runInNewContext(appSource+`;globalThis.api={saveAll,addSaver:link=>savers.push(link),showUsage,prepareCore,copyQrCode,show,showCopyPayload:(code,link='')=>{myCode=code;myLink=link;},startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,startScanCamera,decodeFrom,sendAll,sendText,offerFiles,readDroppedFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
+  runInNewContext(appSource+`;globalThis.api={setupLocalPreference,saveAll,addSaver:link=>savers.push(link),showUsage,prepareCore,copyQrCode,show,showCopyPayload:(code,link='')=>{myCode=code;myLink=link;},startHost,startWorkerRelay,acceptWorkerOffer,startLocalTransfer,startOnlineTransfer,startAutomaticTransfer,retryConnection,offerMode:()=>{scanMode='offer';},handleCode,relayListen,stopRelay,parseJoin,onConnected,connectPeer,reset,startScan,startScanCamera,decodeFrom,sendAll,sendText,offerFiles,readDroppedFiles,addItem,onMessage,acceptIncoming,acceptAnswer,stopAuto,remember:()=>{peerInfo={id:"saved-phone"};peers=[{id:"saved-phone",topic:"test-topic"}];sending=[{_ui:{err(){}}}];},setManualLocal:()=>{$('o-nonet').checked=true;},setSessionLocal:()=>{sessionLocalOnly=true;},setItemRenderer:renderer=>{addItem=renderer;},state:()=>({pc,dc,myLink,autoPeer,lastAttempt,workerSession}),transfer:(p,ch,files)=>{pc=p;dc=ch;lanes=[ch];outQueue=files;},};`,context);
   return {context,api:context.api,el,peers,channels,network};
 }
+test('the local-only choice survives a fresh page and stays separate from temporary session mode', () => {
+  const values = new Map();
+  const localStorage = {getItem: key => values.get(key), setItem: (key, value) => values.set(key, value)};
+  const first = harness({localStorage});
+  first.api.setupLocalPreference();
+  assert.equal(first.el('o-nonet').checked, false);
+  assert.equal(first.el('local-guide').hidden, true);
+  first.api.setSessionLocal();
+  first.api.reset();
+  assert.equal(values.size, 0);
+
+  first.el('o-nonet').checked = true;
+  first.el('o-nonet').onchange();
+  const reopened = harness({localStorage});
+  reopened.api.setupLocalPreference();
+  assert.equal(reopened.el('o-nonet').checked, true);
+  assert.equal(reopened.el('local-guide').hidden, false);
+  reopened.api.remember();
+  reopened.api.reset();
+  assert.equal(reopened.network.length, 0);
+
+  reopened.el('o-nonet').checked = false;
+  reopened.el('o-nonet').onchange();
+  assert.equal(reopened.el('local-guide').hidden, true);
+  const automatic = harness({localStorage});
+  automatic.api.setupLocalPreference();
+  assert.equal(automatic.el('o-nonet').checked, false);
+});
+
+test('local-only mode can still be toggled when browser storage is unavailable', () => {
+  const blocked = () => { throw new Error('storage unavailable'); };
+  const h = harness({localStorage:{getItem:blocked, setItem:blocked}});
+  h.api.setupLocalPreference();
+  h.el('o-nonet').checked = true;
+  h.el('o-nonet').onchange();
+  assert.equal(h.el('local-guide').hidden, false);
+  assert.equal(h.network.length, 0);
+});
+
 test('receive storage is counted only while its settings are visible', async () => {
   let reads = 0;
   const h = harness({canResume: () => true, usage: async () => {
