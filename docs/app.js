@@ -1556,6 +1556,21 @@ async function showUsage() {
   } catch {}
 }
 
+function setupLocalPreference() {
+  const toggle = $('o-nonet');
+  try { toggle.checked = localStorage.getItem('qd-local-only') === '1'; } catch {}
+  const updateGuide = () => { $('local-guide').hidden = !toggle.checked; };
+  toggle.onchange = () => {
+    try { localStorage.setItem('qd-local-only', toggle.checked ? '1' : '0'); } catch {}
+    sessionLocalOnly = false;
+    onlineRequested = false;
+    stopRelay();
+    peerListen();
+    updateGuide();
+  };
+  updateGuide();
+}
+
 // Preparation check talks only to the installed worker; no files leave the device.
 function setupOfflineStatus() {
   let generation = 0;
@@ -1615,6 +1630,7 @@ function main() {
     } catch { workerStatus('Cloudflare中継：HTTPS応答なし。学校回線から中継先に接続できるか確認してください。'); }
   };
   optical = initOptical(qr_svg, decodeFrom, {prepareQr:prepareCore, beforeCamera:stopScan, beforeUse:()=>{ sessionLocalOnly=true;stopRelay();stopPeerListen();stopAuto(); }, showIncoming:()=>{stopScan();show('home');$('advanced-options').open=true;}, activity:()=>awake.sync()});
+  setupLocalPreference();
   setupOfflineStatus();
   $('b-cloud-qr').onclick = async () => {
     const field = $('o-cloud-url'), input = field.value;
@@ -1635,15 +1651,6 @@ function main() {
   $('b-host').onclick = () => startAutomaticTransfer('host').catch(e=>fail(String(e.message||e)));
   $('b-guest').onclick = () => startAutomaticTransfer('guest').catch(e=>fail(String(e.message||e)));
   $('b-join-code').onclick = () => startAutomaticTransfer('guest', 'code').catch(e=>fail(String(e.message||e)));
-  const updateLocalGuide = () => { $('local-guide').hidden = !$('o-nonet').checked; };
-  $('o-nonet').onchange = () => {
-    sessionLocalOnly = false;
-    onlineRequested = false;
-    stopRelay();
-    peerListen();
-    updateLocalGuide();
-  };
-  updateLocalGuide();
   $('b-open-optical').onclick = () => {
     $('advanced-options').open = true;
     $('optical-transfer').open = true;
